@@ -4,32 +4,48 @@ using System.Text.Json.Serialization;
 
 namespace MySamsungManager;
 
-/// <summary>Como o vídeo é visto na TV.</summary>
-public enum LinkKind
+/// <summary>Tipo de link. Só vídeos são aceites (YouTube e páginas web foram retirados).</summary>
+public enum LinkKind { YouTube, Video, Web }
+
+/// <summary>Em que ponto está um vídeo a caminho da pen USB da TV.</summary>
+public static class LinkStatus
 {
-    /// <summary>YouTube: leitor dentro da app da TV (página servida pelo PC).</summary>
-    YouTube,
-    /// <summary>Ficheiro de vídeo direto (.mp4, .m3u8…): leitor HTML5 dentro da app.</summary>
-    Video,
-    /// <summary>Outro site: abre no browser da TV.</summary>
-    Web,
+    /// <summary>O PC está a descarregar/converter o vídeo para um MP4 que a TV lê.</summary>
+    public const string Preparing = "preparing";
+    /// <summary>O MP4 está pronto no PC; a TV está a recebê-lo (ou vai receber).</summary>
+    public const string Ready = "ready";
+    /// <summary>O vídeo está na pen USB da TV — vê-se sem o PC.</summary>
+    public const string OnTv = "ontv";
+    public const string Failed = "failed";
 }
 
-/// <summary>Um link enviado para a TV (o mesmo formato é servido à app da TV em /api/links).</summary>
+/// <summary>Um vídeo enviado para a TV (o mesmo formato é servido à app da TV em /api/links).</summary>
 public sealed record VideoLink(
     string Id,
     string Url,
     LinkKind Kind,
     string Title,
+    /// <summary>Imagem de pré-visualização como data: URI (a TV guarda-a e mostra-a mesmo sem o PC).</summary>
     string? Thumbnail,
     string Source,
     string? VideoId,
     DateTime AddedUtc,
     bool Convert = false,
     string? Codec = null,
-    double DurationSec = 0);
+    double DurationSec = 0,
+    string? Status = null,
+    /// <summary>Progresso da preparação no PC (0–1).</summary>
+    double Progress = 0,
+    /// <summary>Progresso da receção na TV (0–1), comunicado pela app da TV.</summary>
+    double TvProgress = 0,
+    /// <summary>Tamanho do MP4 final (o que fica na pen); antes disso, uma estimativa.</summary>
+    long SizeBytes = 0,
+    bool SizeIsEstimate = true,
+    string? Error = null,
+    /// <summary>Instante (s) de onde veio a imagem do tile; 0 = imagem provisória (ou nenhuma).</summary>
+    double ThumbAtSec = 0);
 
-/// <summary>Lista de links guardada em %APPDATA%\MySamsungManager\links.json. Thread-safe (a TV apaga pelo servidor).</summary>
+/// <summary>Lista de vídeos guardada em %APPDATA%\MySamsungManager\links.json. Thread-safe (a TV fala pelo servidor).</summary>
 public sealed class LinkStore
 {
     private static readonly string FilePath = Path.Combine(
@@ -46,6 +62,8 @@ public sealed class LinkStore
 
     /// <summary>A lista mudou (thread de quem mudou — passar para a UI).</summary>
     public event Action? Changed;
+    /// <summary>Um vídeo foi apagado (no PC ou na TV): para cancelar a preparação e apagar o ficheiro.</summary>
+    public event Action<string>? Removed;
 
     public static JsonSerializerOptions JsonOptions => Json;
 
@@ -54,7 +72,13 @@ public sealed class LinkStore
         try
         {
             if (File.Exists(FilePath))
-                lock (_gate) _links = JsonSerializer.Deserialize<List<VideoLink>>(File.ReadAllText(FilePath), Json) ?? [];
+                lock (_gate)
+                {
+                    _links = JsonSerializer.Deserialize<List<VideoLink>>(File.ReadAllText(FilePath), Json) ?? [];
+                    // YouTube e páginas web deixaram de ser suportados
+                    int dropped = _links.RemoveAll(l => l.Kind != LinkKind.Video);
+                    if (dropped > 0) { Log.Write($"{dropped} links que não são vídeos foram retirados"); Save(); }
+                }
         }
         catch (Exception ex) { Log.Write("links.json inválido: " + ex.Message); }
     }
@@ -62,31 +86,36 @@ public sealed class LinkStore
     /// <summary>Mais recente primeiro.</summary>
     public IReadOnlyList<VideoLink> All { get { lock (_gate) return _links.OrderByDescending(l => l.AddedUtc).ToList(); } }
 
-    /// <summary>Muda sempre que a lista muda (a TV usa-o para saber se precisa de redesenhar).</summary>
     public long Version => Interlocked.Read(ref _version);
 
     public void Add(VideoLink link)
     {
+        List<string> replaced;
         lock (_gate)
         {
-            _links.RemoveAll(l => l.Url.Equals(link.Url, StringComparison.OrdinalIgnoreCase)); // reenviar = sobe para o topo
+            // reenviar o mesmo link = substitui o anterior
+            replaced = _links.Where(l => l.Url.Equals(link.Url, StringComparison.OrdinalIgnoreCase)).Select(l => l.Id).ToList();
+            _links.RemoveAll(l => replaced.Contains(l.Id));
             _links.Add(link);
             Save();
         }
+        foreach (var id in replaced) Removed?.Invoke(id);
         Changed?.Invoke();
     }
 
-    /// <summary>Atualiza um link existente (ex.: depois de ler o formato).</summary>
-    public void Update(VideoLink link)
+    /// <summary>Altera um vídeo. <paramref name="persist"/> = false para progresso (muda muitas vezes; não vale a pena gravar).</summary>
+    public VideoLink? Modify(string id, Func<VideoLink, VideoLink> change, bool persist = true)
     {
+        VideoLink? result;
         lock (_gate)
         {
-            int i = _links.FindIndex(l => l.Id == link.Id);
-            if (i < 0) return;
-            _links[i] = link;
-            Save();
+            int i = _links.FindIndex(l => l.Id == id);
+            if (i < 0) return null;
+            result = _links[i] = change(_links[i]);
+            if (persist) Save(); else Interlocked.Increment(ref _version);
         }
         Changed?.Invoke();
+        return result;
     }
 
     public VideoLink? Get(string id) { lock (_gate) return _links.FirstOrDefault(l => l.Id == id); }
@@ -99,7 +128,7 @@ public sealed class LinkStore
             removed = _links.RemoveAll(l => l.Id == id) > 0;
             if (removed) Save();
         }
-        if (removed) Changed?.Invoke();
+        if (removed) { Removed?.Invoke(id); Changed?.Invoke(); }
         return removed;
     }
 

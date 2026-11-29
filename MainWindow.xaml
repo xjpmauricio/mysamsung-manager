@@ -62,7 +62,7 @@
                                     <GradientStop Color="#0F3550" Offset="1"/>
                                 </LinearGradientBrush>
                             </Border.Background>
-                            <TextBlock Text="{Binding BadgeIcon}" FontFamily="{StaticResource IconFont}" FontSize="34" Foreground="#80FFFFFF"
+                            <TextBlock Text="&#xE714;" FontFamily="{StaticResource IconFont}" FontSize="34" Foreground="#80FFFFFF"
                                        HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding PlaceholderVisibility}"/>
                         </Border>
                         <Border CornerRadius="17,17,0,0">
@@ -79,11 +79,12 @@
                                 </LinearGradientBrush>
                             </Border.Background>
                         </Border>
-                        <!-- tipo -->
-                        <Border CornerRadius="9" Padding="9,4" Margin="12" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#CC0B0D12">
+                        <!-- tamanho do vídeo -->
+                        <Border CornerRadius="9" Padding="9,4" Margin="12" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#CC0B0D12"
+                                ToolTip="Tamanho do vídeo (o que ocupa na pen USB da TV)">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="{Binding BadgeIcon}" FontFamily="{StaticResource IconFont}" FontSize="10" VerticalAlignment="Center"/>
-                                <TextBlock Text="{Binding Badge}" FontSize="11" FontWeight="SemiBold" Margin="6,0,0,0"/>
+                                <TextBlock Text="&#xE714;" FontFamily="{StaticResource IconFont}" FontSize="10" VerticalAlignment="Center"/>
+                                <TextBlock Text="{Binding Size, TargetNullValue=Vídeo, FallbackValue=Vídeo}" FontSize="11" FontWeight="SemiBold" Margin="6,0,0,0"/>
                             </StackPanel>
                         </Border>
                         <!-- play -->
@@ -100,18 +101,32 @@
                         <TextBlock Text="{Binding Title}" FontSize="14.5" FontWeight="SemiBold" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
                                    MaxHeight="40" LineHeight="20" ToolTip="{Binding Title}"/>
                         <TextBlock Text="{Binding Source}" FontSize="12" Foreground="{StaticResource MutedBrush}" Margin="0,5,0,0" TextTrimming="CharacterEllipsis"/>
+
+                        <!-- estado e progresso: preparar no PC → enviar para a TV → na pen -->
+                        <TextBlock Text="{Binding StatusText}" Foreground="{Binding StatusBrush}" FontSize="11.5" Margin="0,12,0,0"
+                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding StatusText}"/>
+                        <Grid Height="5" Margin="0,7,0,0" Visibility="{Binding ProgressVisibility}">
+                            <Border CornerRadius="2.5" Background="{StaticResource Surface3Brush}"/>
+                            <ProgressBar Value="{Binding Progress, Mode=OneWay}" Maximum="1" Foreground="{StaticResource AccentBrush}" Background="Transparent" BorderThickness="0">
+                                <ProgressBar.Template>
+                                    <ControlTemplate TargetType="ProgressBar">
+                                        <Grid x:Name="PART_Track">
+                                            <Border x:Name="PART_Indicator" HorizontalAlignment="Left" CornerRadius="2.5" Background="{TemplateBinding Foreground}"/>
+                                        </Grid>
+                                    </ControlTemplate>
+                                </ProgressBar.Template>
+                            </ProgressBar>
+                        </Grid>
+
                         <Grid Margin="0,12,0,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="{Binding TvHint}" FontSize="11.5" Foreground="#9AA3B8" TextTrimming="CharacterEllipsis"/>
-                                <TextBlock Text="{Binding Added}" FontSize="11" Foreground="{StaticResource MutedBrush}" Margin="0,2,0,0"/>
-                            </StackPanel>
+                            <TextBlock Text="{Binding Added}" FontSize="11" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"/>
                             <StackPanel Grid.Column="1" Orientation="Horizontal">
                                 <Button Style="{StaticResource GhostButton}" Height="38" Padding="12,0" Margin="0,0,8,0" Click="Open_Click" Tag="{Binding}"
-                                        ToolTip="Ver na TV">
+                                        ToolTip="Ver na TV" IsEnabled="{Binding IsOnTv}">
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text="&#xE7F4;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center"/>
                                         <TextBlock Text="Ver na TV" Margin="7,0,0,0" FontSize="12.5" FontWeight="SemiBold"/>
@@ -169,7 +184,7 @@
 
             <StackPanel Margin="0,0,12,0">
                 <TextBlock Text="Enviar vídeos para a TV" FontSize="26" FontWeight="SemiBold"/>
-                <TextBlock Text="Cola um link (YouTube, ficheiro de vídeo ou outro site) e envia-o para a app mysamsung na TV."
+                <TextBlock Text="Cola o link de um ficheiro de vídeo (.mp4, .mkv, .m3u8…). O vídeo é copiado para a pen USB da TV — depois vê-se sem o PC."
                            FontSize="13" Foreground="{StaticResource MutedBrush}" Margin="0,6,0,0"/>
             </StackPanel>
 
@@ -183,7 +198,7 @@
                         </Grid.ColumnDefinitions>
                         <Grid>
                             <TextBox x:Name="LinkBox" Height="48" FontSize="14" KeyDown="LinkBox_KeyDown" TextChanged="LinkBox_TextChanged"/>
-                            <TextBlock x:Name="LinkPlaceholder" Text="https://www.youtube.com/watch?v=…   (Ctrl+V para colar)" IsHitTestVisible="False"
+                            <TextBlock x:Name="LinkPlaceholder" Text="https://…/video.mp4   (Ctrl+V para colar)" IsHitTestVisible="False"
                                        Margin="15,0,0,0" VerticalAlignment="Center" FontSize="14" Foreground="#5D6578"/>
                         </Grid>
                         <Button x:Name="SendButton" Grid.Column="1" Style="{StaticResource PrimaryButton}" Height="48" Padding="24,0" Margin="14,0,0,0"
@@ -215,7 +230,7 @@
             </Grid>
 
             <Grid Grid.Row="3">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,0,12">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,0,72">
                     <ItemsControl x:Name="Tiles" ItemTemplate="{StaticResource TileTemplate}">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
@@ -234,6 +249,60 @@
                     <TextBlock Text="Cola um link em cima e carrega em Enviar." Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center" Margin="0,4,0,0"/>
                 </StackPanel>
             </Grid>
+        </Grid>
+
+        <!-- espaço na pen USB da TV (canto inferior direito) -->
+        <Border x:Name="UsbBox" Grid.Row="1" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,18" Width="320"
+                Padding="14,10" CornerRadius="12" Background="#E6131722" BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                ToolTip="Pen USB ligada à TV (onde ficam os vídeos)" Visibility="Collapsed">
+            <StackPanel>
+                <Grid>
+                    <TextBlock x:Name="UsbLabel" Text="Pen USB da TV" FontSize="12" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="UsbNums" FontSize="11.5" Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Right"/>
+                </Grid>
+                <Grid Height="7" Margin="0,8,0,0">
+                    <Border CornerRadius="3.5" Background="{StaticResource Surface3Brush}"/>
+                    <ProgressBar x:Name="UsbBar" Maximum="1" Background="Transparent" BorderThickness="0" Foreground="{StaticResource AccentBrush}">
+                        <ProgressBar.Template>
+                            <ControlTemplate TargetType="ProgressBar">
+                                <Grid x:Name="PART_Track">
+                                    <Border x:Name="PART_Indicator" HorizontalAlignment="Left" CornerRadius="3.5" Background="{TemplateBinding Foreground}"/>
+                                </Grid>
+                            </ControlTemplate>
+                        </ProgressBar.Template>
+                    </ProgressBar>
+                </Grid>
+            </StackPanel>
+        </Border>
+        <!-- confirmação para apagar -->
+        <Grid x:Name="ConfirmOverlay" Grid.Row="0" Grid.RowSpan="2" Background="#B3050608" Visibility="Collapsed"
+              MouseLeftButtonDown="ConfirmOverlay_MouseDown">
+            <Border Style="{StaticResource Card}" Width="440" Padding="28,26" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    MouseLeftButtonDown="ConfirmCard_MouseDown">
+                <Border.Effect><DropShadowEffect BlurRadius="40" ShadowDepth="8" Opacity="0.6"/></Border.Effect>
+                <StackPanel>
+                    <Grid Width="56" Height="56" HorizontalAlignment="Left">
+                        <Ellipse Fill="#26EF4444"/>
+                        <TextBlock Text="&#xE74D;" FontFamily="{StaticResource IconFont}" FontSize="22" Foreground="#FF8A8A"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Grid>
+                    <TextBlock Text="Apagar este vídeo?" FontSize="20" FontWeight="SemiBold" Margin="0,18,0,0"/>
+                    <TextBlock x:Name="ConfirmTitle" FontSize="13.5" Margin="0,8,0,0" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="40"/>
+                    <TextBlock x:Name="ConfirmDetail" FontSize="12.5" Foreground="{StaticResource MutedBrush}" Margin="0,8,0,0" TextWrapping="Wrap"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,24,0,0">
+                        <Button x:Name="ConfirmNo" Style="{StaticResource GhostButton}" Height="42" Padding="22,0" Click="ConfirmNo_Click" IsCancel="True">
+                            <TextBlock Text="Cancelar" FontWeight="SemiBold"/>
+                        </Button>
+                        <Button Style="{StaticResource PrimaryButton}" Background="{StaticResource DangerGradient}" Height="42" Padding="22,0" Margin="10,0,0,0"
+                                Click="ConfirmYes_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE74D;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center"/>
+                                <TextBlock Text="Apagar" Margin="8,0,0,0" FontSize="14"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
         </Grid>
 
         <!-- aviso -->

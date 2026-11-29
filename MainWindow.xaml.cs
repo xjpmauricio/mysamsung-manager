@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     private readonly AppSettings _settings = AppSettings.Load();
     private readonly LinkStore _store = new();
     private readonly ManagerServer _server;
+    private readonly Preparer _preparer;
     private readonly ObservableCollection<LinkItem> _items = [];
     private readonly DispatcherTimer _statusTimer, _toastTimer;
     private DlnaDevice? _tv;
@@ -29,7 +30,8 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _store.Load();
-        _server = new ManagerServer(_store);
+        _preparer = new Preparer(_store);
+        _server = new ManagerServer(_store, _preparer);
         Tiles.ItemsSource = _items;
         _store.Changed += () => Dispatcher.BeginInvoke(RefreshTiles); // pode vir da thread do servidor (a TV apagou)
 
@@ -43,6 +45,7 @@ public partial class MainWindow : Window
             Loaded += (_, _) => ShowToast($"A porta {ManagerServer.DefaultPort} está ocupada — a TV não consegue ligar-se. Fecha outra cópia desta app.", 8);
         }
 
+        _preparer.Resume(); // o que ficou a meio da última vez
         OpenOnSendToggle.IsChecked = _settings.OpenOnSend;
         RefreshTiles();
 
@@ -66,10 +69,9 @@ public partial class MainWindow : Window
         {
             LinkBox.Focus();
             _statusTimer.Start();
-            _ = ProbeOldLinksAsync();
             await FindTvAsync();
         };
-        Closed += (_, _) => _server.Dispose();
+        Closed += (_, _) => { _server.Dispose(); _preparer.Dispose(); };
     }
 
     // ================= TV =================
@@ -116,8 +118,7 @@ public partial class MainWindow : Window
         if (TvAppOpen)
         {
             TvDot.Fill = (Brush)FindResource("SuccessBrush");
-            TvStatusText.Text = $"App aberta na {(_tv?.Name ?? "TV")}" +
-                (_server.TvStorage is var (total, free) ? $" · {free / 1073741824.0:0.0} GB livres de {total / 1073741824.0:0.0} GB" : "");
+            TvStatusText.Text = $"App aberta na {(_tv?.Name ?? "TV")}";
         }
         else if (_tv != null)
         {
@@ -129,6 +130,32 @@ public partial class MainWindow : Window
             TvDot.Fill = (Brush)FindResource("MutedBrush");
             TvStatusText.Text = "TV não encontrada";
         }
+        UpdateUsb();
+    }
+
+    /// <summary>Pen USB da TV: total, usado e livre (enviado pela app da TV).</summary>
+    private void UpdateUsb()
+    {
+        // barra no canto inferior direito: usado / total (o último valor conhecido fica, mesmo com a app da TV fechada)
+        if (_server.UsbStorage is var (total, free))
+        {
+            UsbBox.Visibility = Visibility.Visible;
+            UsbLabel.Text = "Pen USB da TV";
+            UsbLabel.Foreground = (Brush)FindResource("TextBrush");
+            UsbNums.Text = $"{LinkItem.FormatSize(total - free)} de {LinkItem.FormatSize(total)} · {LinkItem.FormatSize(free)} livres";
+            double frac = total > 0 ? (double)(total - free) / total : 0;
+            UsbBar.Value = Math.Max(0.01, frac);
+            UsbBar.Foreground = frac > 0.9 ? (Brush)FindResource("DangerGradient") : (Brush)FindResource("AccentBrush");
+        }
+        else if (TvAppOpen)
+        {
+            UsbBox.Visibility = Visibility.Visible;
+            UsbLabel.Text = "Sem pen USB na TV";
+            UsbLabel.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x8A, 0x8A));
+            UsbNums.Text = "liga uma pen à TV";
+            UsbBar.Value = 0;
+        }
+        else UsbBox.Visibility = Visibility.Collapsed;
     }
 
     /// <summary>Abre a app mysamsung na TV (API remota da Samsung). Da 1.ª vez a TV pede "Permitir".</summary>
@@ -170,12 +197,17 @@ public partial class MainWindow : Window
         SendLabel.Text = "A obter informação…";
         try
         {
-            var link = await LinkMeta.BuildAsync(uri, CancellationToken.None);
+            SendLabel.Text = "A verificar o vídeo…";
+            var (link, error) = await LinkMeta.BuildAsync(uri, CancellationToken.None);
+            if (link == null) { ShowToast(error ?? "Link inválido.", 7); return; } // não é adicionado
+            if (_server.UsbStorage is var (_, usbFree) && link.SizeBytes > usbFree)
+                ShowToast($"Atenção: o vídeo (≈ {LinkItem.FormatSize(link.SizeBytes)}) pode não caber na pen da TV ({LinkItem.FormatSize(usbFree)} livres).", 7);
             _store.Add(link);
+            _preparer.Enqueue(link.Id);
             LinkBox.Clear();
             ShowToast(link.Convert
-                ? $"Enviado: {link.Title} — a TV não lê {link.Codec?.ToUpperInvariant()}, o PC converte enquanto vês."
-                : $"Enviado: {link.Title}", link.Convert ? 6 : 4);
+                ? $"A enviar: {link.Title} — está em {link.Codec?.ToUpperInvariant()}, o PC converte para H.264 antes de enviar."
+                : $"A enviar: {link.Title}", link.Convert ? 6 : 4);
             if (OpenOnSendToggle.IsChecked == true && !TvAppOpen) await OpenTvAppAsync();
         }
         catch (Exception ex)
@@ -192,21 +224,6 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>Links de vídeo enviados antes de haver conversão: lê o formato agora (em segundo plano).</summary>
-    private async Task ProbeOldLinksAsync()
-    {
-        foreach (var l in _store.All.Where(l => l.Kind == LinkKind.Video && l.Codec == null))
-        {
-            try
-            {
-                var updated = await LinkMeta.WithFormatAsync(l, CancellationToken.None);
-                _store.Update(updated);
-                if (updated.Convert) ShowToast($"\"{updated.Title}\" está em {updated.Codec?.ToUpperInvariant()} — o PC vai convertê-lo para a TV.");
-            }
-            catch (Exception ex) { Log.Write("formato de link antigo: " + ex.Message); }
-        }
-    }
-
     private void OpenOnSend_Changed(object sender, RoutedEventArgs e)
     {
         if (!IsLoaded) return;
@@ -216,10 +233,18 @@ public partial class MainWindow : Window
 
     // ================= tiles =================
 
+    /// <summary>Sincroniza os tiles com a lista sem os recriar (o progresso muda várias vezes por segundo).</summary>
     private void RefreshTiles()
     {
-        _items.Clear();
-        foreach (var l in _store.All) _items.Add(new LinkItem(l));
+        var all = _store.All;
+        var ids = all.Select(l => l.Id).ToHashSet();
+        for (int i = _items.Count - 1; i >= 0; i--) if (!ids.Contains(_items[i].Link.Id)) _items.RemoveAt(i);
+        for (int i = 0; i < all.Count; i++)
+        {
+            var existing = _items.FirstOrDefault(x => x.Link.Id == all[i].Id);
+            if (existing == null) _items.Insert(Math.Min(i, _items.Count), new LinkItem(all[i]));
+            else if (!ReferenceEquals(existing.Link, all[i])) existing.Update(all[i]);
+        }
         CountText.Text = _items.Count.ToString();
         EmptyState.Visibility = _items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -240,7 +265,7 @@ public partial class MainWindow : Window
     /// </summary>
     private async Task PlayOnTvAsync(LinkItem item)
     {
-        if (_store.Get(item.Link.Id) == null) _store.Add(item.Link); // (o tile vem da lista, mas por segurança)
+        if (!item.IsOnTv) { ShowToast("Este vídeo ainda não chegou à pen da TV (" + item.StatusText + ")."); return; }
         _server.RequestPlay(item.Link.Id);
         if (TvAppOpen)
         {
@@ -251,10 +276,42 @@ public partial class MainWindow : Window
         await OpenTvAppAsync();
     }
 
+    // ---------- apagar (com confirmação) ----------
+
+    private LinkItem? _pendingDelete;
+
     private void Delete_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is not LinkItem item) return;
-        if (_store.Remove(item.Link.Id)) ShowToast($"Apagado: {item.Title}");
+        _pendingDelete = item;
+        ConfirmTitle.Text = item.Title;
+        ConfirmDetail.Text = item.Link.Status switch
+        {
+            LinkStatus.OnTv => $"Também é apagado da pen USB da TV ({item.Size}).",
+            LinkStatus.Preparing => "A preparação no PC é cancelada.",
+            LinkStatus.Ready => "O envio para a TV é cancelado.",
+            _ => "Sai da lista no PC e na TV.",
+        };
+        ConfirmOverlay.Visibility = Visibility.Visible;
+        ConfirmNo.Focus(); // Enter não apaga por engano
+    }
+
+    private void ConfirmYes_Click(object sender, RoutedEventArgs e)
+    {
+        var item = _pendingDelete;
+        CloseConfirm();
+        if (item != null && _store.Remove(item.Link.Id)) ShowToast($"Apagado: {item.Title}");
+    }
+
+    private void ConfirmNo_Click(object sender, RoutedEventArgs e) => CloseConfirm();
+    private void ConfirmOverlay_MouseDown(object sender, MouseButtonEventArgs e) => CloseConfirm(); // clicar fora = cancelar
+    private void ConfirmCard_MouseDown(object sender, MouseButtonEventArgs e) => e.Handled = true;
+
+    private void CloseConfirm()
+    {
+        _pendingDelete = null;
+        ConfirmOverlay.Visibility = Visibility.Collapsed;
+        LinkBox.Focus();
     }
 
     // ================= janela =================
