@@ -33,7 +33,8 @@ public partial class MainWindow : Window
         _preparer = new Preparer(_store);
         _server = new ManagerServer(_store, _preparer);
         Tiles.ItemsSource = _items;
-        _store.Changed += () => Dispatcher.BeginInvoke(RefreshTiles); // pode vir da thread do servidor (a TV apagou)
+        _store.Changed += () => Dispatcher.BeginInvoke(RefreshTiles);
+        PickList.ItemsSource = _picked; // pode vir da thread do servidor (a TV apagou)
 
         try
         {
@@ -69,6 +70,10 @@ public partial class MainWindow : Window
         {
             LinkBox.Focus();
             _statusTimer.Start();
+            // ficheiros passados na linha de comandos (ex.: Executar.ps1 filme.mkv); "--send" envia-os logo
+            var cmd = Environment.GetCommandLineArgs().Skip(1).ToList();
+            var startFiles = cmd.Where(System.IO.File.Exists).ToList();
+            if (startFiles.Count > 0) { _autoSendPicked = cmd.Contains("--send"); AddPicked(startFiles); }
             await FindTvAsync();
         };
         Closed += (_, _) => { _server.Dispose(); _preparer.Dispose(); };
@@ -140,7 +145,7 @@ public partial class MainWindow : Window
         if (_server.UsbStorage is var (total, free))
         {
             UsbBox.Visibility = Visibility.Visible;
-            UsbLabel.Text = "Pen USB da TV";
+            UsbLabel.Text = "USB da TV";
             UsbLabel.Foreground = (Brush)FindResource("TextBrush");
             UsbNums.Text = $"{LinkItem.FormatSize(total - free)} de {LinkItem.FormatSize(total)} · {LinkItem.FormatSize(free)} livres";
             double frac = total > 0 ? (double)(total - free) / total : 0;
@@ -150,12 +155,13 @@ public partial class MainWindow : Window
         else if (TvAppOpen)
         {
             UsbBox.Visibility = Visibility.Visible;
-            UsbLabel.Text = "Sem pen USB na TV";
+            UsbLabel.Text = "Sem USB na TV";
             UsbLabel.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x8A, 0x8A));
-            UsbNums.Text = "liga uma pen à TV";
+            UsbNums.Text = "liga uma pen ou um disco à TV";
             UsbBar.Value = 0;
         }
         else UsbBox.Visibility = Visibility.Collapsed;
+        UpdatePickUi();
     }
 
     /// <summary>Abre a app mysamsung na TV (API remota da Samsung). Da 1.ª vez a TV pede "Permitir".</summary>
@@ -201,7 +207,7 @@ public partial class MainWindow : Window
             var (link, error) = await LinkMeta.BuildAsync(uri, CancellationToken.None);
             if (link == null) { ShowToast(error ?? "Link inválido.", 7); return; } // não é adicionado
             if (_server.UsbStorage is var (_, usbFree) && link.SizeBytes > usbFree)
-                ShowToast($"Atenção: o vídeo (≈ {LinkItem.FormatSize(link.SizeBytes)}) pode não caber na pen da TV ({LinkItem.FormatSize(usbFree)} livres).", 7);
+                ShowToast($"Atenção: o vídeo (≈ {LinkItem.FormatSize(link.SizeBytes)}) pode não caber no armazenamento USB da TV ({LinkItem.FormatSize(usbFree)} livres).", 7);
             _store.Add(link);
             _preparer.Enqueue(link.Id);
             LinkBox.Clear();
@@ -222,6 +228,177 @@ public partial class MainWindow : Window
             SendLabel.Text = "Enviar para a TV";
             LinkBox.Focus();
         }
+    }
+
+    // ================= vídeos do PC (separador próprio; vários de uma vez) =================
+
+    private readonly ObservableCollection<PickedFile> _picked = [];
+    private readonly SemaphoreSlim _analyzeGate = new(2); // analisa 2 ficheiros de cada vez
+    private bool _autoSendPicked;
+
+    private void Tab_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded || LinkPanel == null) return;
+        bool files = TabFiles.IsChecked == true;
+        LinkPanel.Visibility = files ? Visibility.Collapsed : Visibility.Visible;
+        FilesPanel.Visibility = files ? Visibility.Visible : Visibility.Collapsed;
+        if (!files) LinkBox.Focus();
+        UpdatePickUi();
+    }
+
+    private void Files_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Escolher vídeos para enviar para a TV",
+            Multiselect = true,
+            Filter = "Vídeos|" + string.Join(";", LinkMeta.VideoExtensions.Select(x => "*" + x)) + "|Todos os ficheiros|*.*",
+            InitialDirectory = _settings.LastFolder ?? Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
+        };
+        if (dlg.ShowDialog(this) == true) AddPicked(dlg.FileNames);
+    }
+
+    private void DropZone_Click(object sender, MouseButtonEventArgs e) => Files_Click(sender, e);
+
+    private void Window_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void Window_Drop(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths) return;
+        // pastas: os vídeos lá dentro
+        var files = paths.SelectMany<string, string>(p => System.IO.Directory.Exists(p)
+            ? System.IO.Directory.EnumerateFiles(p, "*", System.IO.SearchOption.AllDirectories).Where(LinkMeta.IsVideoFile).OrderBy(f => f)
+            : [p]).ToList();
+        AddPicked(files);
+    }
+
+    /// <summary>Junta vídeos à lista do separador "Vídeos do PC" e analisa-os (formato, tamanho, legendas).</summary>
+    private void AddPicked(IReadOnlyList<string> files)
+    {
+        TabFiles.IsChecked = true;
+        var videos = files.Where(LinkMeta.IsVideoFile).ToList();
+        if (videos.Count == 0) { ShowToast(files.Count == 0 ? "Nenhum ficheiro." : "Estes ficheiros não são vídeos (.mkv, .mp4, .avi…)."); return; }
+        _settings.LastFolder = System.IO.Path.GetDirectoryName(videos[0]);
+        _settings.Save();
+        int skipped = 0;
+        foreach (var v in videos)
+        {
+            if (_picked.Any(x => x.Path.Equals(v, StringComparison.OrdinalIgnoreCase))) { skipped++; continue; }
+            PickedFile pf;
+            try { pf = new PickedFile(v); } catch (Exception ex) { ShowToast($"{System.IO.Path.GetFileName(v)}: {ex.Message}"); continue; }
+            _picked.Add(pf);
+            _ = AnalyzeAsync(pf);
+        }
+        if (skipped > 0) ShowToast(skipped == 1 ? "Esse vídeo já está na lista." : $"{skipped} vídeos já estavam na lista.");
+        UpdatePickUi();
+    }
+
+    private async Task AnalyzeAsync(PickedFile pf)
+    {
+        await _analyzeGate.WaitAsync();
+        try
+        {
+            if (!_picked.Contains(pf)) return; // tirado da lista entretanto
+            var (link, error, plan) = await LinkMeta.BuildFromFileAsync(pf.Path, CancellationToken.None);
+            pf.SetResult(link, error, plan);
+        }
+        catch (Exception ex)
+        {
+            Log.Write("analisar " + pf.Path + ": " + ex);
+            pf.SetResult(null, ex.Message, null);
+        }
+        finally { _analyzeGate.Release(); }
+        UpdatePickUi();
+        if (_autoSendPicked && _picked.All(x => !x.Analyzing)) { _autoSendPicked = false; PickSend_Click(this, new RoutedEventArgs()); }
+    }
+
+    private void PickRemove_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is PickedFile pf) { _picked.Remove(pf); UpdatePickUi(); }
+    }
+
+    /// <summary>Espaço que os vídeos já em fila (ainda não na pen) vão ocupar.</summary>
+    private long QueuedBytes => _store.All.Where(l => l.Status is LinkStatus.Preparing or LinkStatus.Ready).Sum(l => Math.Max(0, l.SizeBytes));
+
+    /// <summary>Resumo, barra do espaço na pen (usado · já na fila · estes vídeos) e se cabe tudo.</summary>
+    private void UpdatePickUi()
+    {
+        if (PickList == null) return;
+        bool any = _picked.Count > 0;
+        DropZone.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
+        PickScroll.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        PickBadge.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        PickBadgeText.Text = _picked.Count.ToString();
+
+        var ok = _picked.Where(x => x.Link != null).ToList();
+        int analyzing = _picked.Count(x => x.Analyzing), failed = _picked.Count(x => x.Error != null);
+        long pick = _picked.Where(x => x.Error == null).Sum(x => x.Bytes), queued = QueuedBytes;
+
+        PickSummary.Text = !any ? "Nenhum vídeo escolhido"
+            : $"{_picked.Count} {(_picked.Count == 1 ? "vídeo" : "vídeos")} · {LinkItem.FormatSize(pick)}"
+              + (analyzing > 0 ? $" · a analisar {analyzing}…" : "") + (failed > 0 ? $" · {failed} com erro" : "");
+
+        bool fits = true;
+        string? warn = null;
+        if (_server.UsbStorage is var (total, free) && total > 0)
+        {
+            long used = total - free, after = free - queued - pick;
+            fits = after >= 0;
+            PickSpace.Text = $"USB da TV: {LinkItem.FormatSize(free)} livres de {LinkItem.FormatSize(total)}"
+                             + (queued > 0 ? $" · {LinkItem.FormatSize(queued)} já na fila" : "")
+                             + (any && fits ? $" · ficam {LinkItem.FormatSize(after)}" : "");
+            double t = total;
+            SpaceUsedCol.Width = new GridLength(used / t, GridUnitType.Star);
+            SpaceQueuedCol.Width = new GridLength(Math.Min(queued, Math.Max(0, free)) / t, GridUnitType.Star);
+            SpacePickCol.Width = new GridLength(Math.Min(pick, Math.Max(0, free - queued)) / t, GridUnitType.Star);
+            SpaceFreeCol.Width = new GridLength(Math.Max(0, after) / t, GridUnitType.Star);
+            SpacePickFill.Background = fits ? (Brush)FindResource("AccentBrush") : (Brush)FindResource("DangerGradient");
+            SpaceBar.Visibility = Visibility.Visible;
+            if (!fits) warn = $"Não cabe no USB: faltam {LinkItem.FormatSize(-after)}. Tira alguns vídeos da lista (ou apaga vídeos do USB).";
+            long room = Math.Max(0, free - queued);
+            foreach (var x in _picked)
+                x.SetSpaceError(x.Error == null && !x.Analyzing && x.Bytes > room
+                    ? $"Não cabe: {LinkItem.FormatSize(x.Bytes)}, só há {LinkItem.FormatSize(room)} livres no USB" : null);
+        }
+        else
+        {
+            PickSpace.Text = "Espaço no USB: desconhecido";
+            foreach (var x in _picked) x.SetSpaceError(null);
+            SpaceBar.Visibility = Visibility.Collapsed;
+            if (any) warn = "Abre a app mysamsung na TV (com a pen ou o disco ligado) para confirmar o espaço livre.";
+        }
+        PickWarning.Text = warn ?? "";
+        PickWarning.Foreground = fits ? (Brush)FindResource("MutedBrush") : new SolidColorBrush(Color.FromRgb(0xFF, 0x8A, 0x8A));
+        PickWarning.Visibility = warn != null ? Visibility.Visible : Visibility.Collapsed;
+
+        PickSendButton.IsEnabled = !_sending && ok.Count > 0 && analyzing == 0 && fits;
+        PickSendLabel.Text = analyzing > 0 ? "A analisar…" : ok.Count <= 1 ? "Enviar para a TV" : $"Enviar {ok.Count} vídeos";
+    }
+
+    private async void PickSend_Click(object sender, RoutedEventArgs e)
+    {
+        var ready = _picked.Where(x => x.Link != null).ToList();
+        if (ready.Count == 0 || _picked.Any(x => x.Analyzing)) return;
+        if (_server.UsbStorage is var (_, free) && ready.Sum(x => x.Bytes) + QueuedBytes > free)
+        {
+            ShowToast("Estes vídeos não cabem no armazenamento USB da TV.");
+            return;
+        }
+        foreach (var pf in ready)
+        {
+            // o mais antigo primeiro na fila (fica no fim da lista, que mostra o mais recente primeiro)
+            _store.Add(pf.Link! with { AddedUtc = DateTime.UtcNow });
+            _preparer.Enqueue(pf.Link!.Id);
+            _picked.Remove(pf);
+            await Task.Delay(5);
+        }
+        UpdatePickUi();
+        ShowToast(ready.Count == 1 ? $"A enviar: {ready[0].Link!.Title}" : $"A enviar {ready.Count} vídeos do PC — um de cada vez.");
+        if (OpenOnSendToggle.IsChecked == true && !TvAppOpen) await OpenTvAppAsync();
     }
 
     private void OpenOnSend_Changed(object sender, RoutedEventArgs e)
@@ -265,7 +442,7 @@ public partial class MainWindow : Window
     /// </summary>
     private async Task PlayOnTvAsync(LinkItem item)
     {
-        if (!item.IsOnTv) { ShowToast("Este vídeo ainda não chegou à pen da TV (" + item.StatusText + ")."); return; }
+        if (!item.IsOnTv) { ShowToast("Este vídeo ainda não chegou ao USB da TV (" + item.StatusText + ")."); return; }
         _server.RequestPlay(item.Link.Id);
         if (TvAppOpen)
         {
@@ -287,7 +464,7 @@ public partial class MainWindow : Window
         ConfirmTitle.Text = item.Title;
         ConfirmDetail.Text = item.Link.Status switch
         {
-            LinkStatus.OnTv => $"Também é apagado da pen USB da TV ({item.Size}).",
+            LinkStatus.OnTv => $"Também é apagado do USB da TV ({item.Size}).",
             LinkStatus.Preparing => "A preparação no PC é cancelada.",
             LinkStatus.Ready => "O envio para a TV é cancelado.",
             _ => "Sai da lista no PC e na TV.",

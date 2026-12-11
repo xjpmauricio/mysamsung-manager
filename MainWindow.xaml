@@ -6,7 +6,8 @@
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource BgBrush}"
         FontFamily="{StaticResource UiFont}" Foreground="{StaticResource TextBrush}"
-        TextOptions.TextFormattingMode="Display" UseLayoutRounding="True">
+        TextOptions.TextFormattingMode="Display" UseLayoutRounding="True"
+        AllowDrop="True" DragOver="Window_DragOver" Drop="Window_Drop">
 
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="44" ResizeBorderThickness="6" GlassFrameThickness="0,0,0,1"
@@ -81,7 +82,7 @@
                         </Border>
                         <!-- tamanho do vídeo -->
                         <Border CornerRadius="9" Padding="9,4" Margin="12" HorizontalAlignment="Left" VerticalAlignment="Top" Background="#CC0B0D12"
-                                ToolTip="Tamanho do vídeo (o que ocupa na pen USB da TV)">
+                                ToolTip="Tamanho do vídeo (o que ocupa no armazenamento USB da TV)">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE714;" FontFamily="{StaticResource IconFont}" FontSize="10" VerticalAlignment="Center"/>
                                 <TextBlock Text="{Binding Size, TargetNullValue=Vídeo, FallbackValue=Vídeo}" FontSize="11" FontWeight="SemiBold" Margin="6,0,0,0"/>
@@ -100,7 +101,9 @@
                     <StackPanel Margin="16,14,16,16">
                         <TextBlock Text="{Binding Title}" FontSize="14.5" FontWeight="SemiBold" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
                                    MaxHeight="40" LineHeight="20" ToolTip="{Binding Title}"/>
-                        <TextBlock Text="{Binding Source}" FontSize="12" Foreground="{StaticResource MutedBrush}" Margin="0,5,0,0" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding Source}" FontSize="12" Foreground="{StaticResource MutedBrush}" Margin="0,5,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding Source}"/>
+                        <TextBlock Text="{Binding Tracks}" FontSize="11.5" Foreground="#B0B7C6" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding Tracks}" Visibility="{Binding TracksVisibility}"/>
 
                         <!-- estado e progresso: preparar no PC → enviar para a TV → na pen -->
                         <TextBlock Text="{Binding StatusText}" Foreground="{Binding StatusBrush}" FontSize="11.5" Margin="0,12,0,0"
@@ -184,14 +187,39 @@
 
             <StackPanel Margin="0,0,12,0">
                 <TextBlock Text="Enviar vídeos para a TV" FontSize="26" FontWeight="SemiBold"/>
-                <TextBlock Text="Cola o link de um ficheiro de vídeo (.mp4, .mkv, .m3u8…). O vídeo é copiado para a pen USB da TV — depois vê-se sem o PC."
+                <TextBlock Text="Por link (.mp4, .mkv, .m3u8…) ou vídeos do PC, vários de uma vez. Vão para o armazenamento USB da TV — depois vêem-se sem o PC, com legendas e áudio à escolha."
                            FontSize="13" Foreground="{StaticResource MutedBrush}" Margin="0,6,0,0"/>
             </StackPanel>
 
-            <!-- caixa de envio -->
-            <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,20,12,0" Padding="20,18">
+            <!-- caixa de envio: separadores "Link" e "Vídeos do PC" -->
+            <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,20,12,0" Padding="20,16,20,18">
                 <StackPanel>
                     <Grid>
+                        <Border CornerRadius="11" Padding="4" Background="{StaticResource Surface2Brush}" HorizontalAlignment="Left"
+                                BorderBrush="{StaticResource LineBrush}" BorderThickness="1">
+                            <StackPanel Orientation="Horizontal">
+                                <RadioButton x:Name="TabLink" Style="{StaticResource Segment}" GroupName="SendTab" IsChecked="True" Checked="Tab_Changed" MinWidth="120">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE71B;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center"/>
+                                        <TextBlock Text="Link" Margin="8,0,0,0" FontSize="13" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </RadioButton>
+                                <RadioButton x:Name="TabFiles" Style="{StaticResource Segment}" GroupName="SendTab" Checked="Tab_Changed" MinWidth="150" Margin="4,0,0,0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE8B7;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center"/>
+                                        <TextBlock Text="Vídeos do PC" Margin="8,0,0,0" FontSize="13" VerticalAlignment="Center"/>
+                                        <Border x:Name="PickBadge" CornerRadius="8" Padding="7,0" Margin="8,0,0,0" Background="#33000000" Visibility="Collapsed">
+                                            <TextBlock x:Name="PickBadgeText" FontSize="11.5" VerticalAlignment="Center"/>
+                                        </Border>
+                                    </StackPanel>
+                                </RadioButton>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock x:Name="ServerText" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="11.5" Foreground="{StaticResource MutedBrush}"/>
+                    </Grid>
+
+                    <!-- ===== Link ===== -->
+                    <Grid x:Name="LinkPanel" Margin="0,16,0,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
@@ -209,12 +237,100 @@
                             </StackPanel>
                         </Button>
                     </Grid>
-                    <Grid Margin="0,14,0,0">
-                        <CheckBox x:Name="OpenOnSendToggle" Style="{StaticResource Toggle}" HorizontalAlignment="Left" Checked="OpenOnSend_Changed" Unchecked="OpenOnSend_Changed">
-                            <TextBlock Text="Abrir a app na TV ao enviar" Margin="0,0,12,0"/>
-                        </CheckBox>
-                        <TextBlock x:Name="ServerText" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="11.5" Foreground="{StaticResource MutedBrush}"/>
-                    </Grid>
+
+                    <!-- ===== Vídeos do PC (vários de uma vez) ===== -->
+                    <StackPanel x:Name="FilesPanel" Margin="0,16,0,0" Visibility="Collapsed">
+                        <!-- lista vazia: zona para largar -->
+                        <Border x:Name="DropZone" Height="112" CornerRadius="14" BorderBrush="#3A4258" BorderThickness="1.5" Background="#0DFFFFFF"
+                                Cursor="Hand" MouseLeftButtonUp="DropZone_Click">
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE898;" FontFamily="{StaticResource IconFont}" FontSize="24" Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center"/>
+                                <TextBlock Text="Arrasta vídeos (ou pastas) para aqui, ou clica para escolher" FontSize="13.5" FontWeight="SemiBold" Margin="0,10,0,0" HorizontalAlignment="Center"/>
+                                <TextBlock Text=".mkv, .mp4, .avi, .mov, .ts… · as legendas .srt com o mesmo nome vão também" FontSize="11.5"
+                                           Foreground="{StaticResource MutedBrush}" Margin="0,4,0,0" HorizontalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+
+                        <ScrollViewer x:Name="PickScroll" MaxHeight="232" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+                            <ItemsControl x:Name="PickList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type local:PickedFile}">
+                                        <Border CornerRadius="12" Padding="14,10" Margin="0,0,0,6" Background="{StaticResource Surface2Brush}"
+                                                BorderBrush="{StaticResource LineBrush}" BorderThickness="1">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="&#xE714;" FontFamily="{StaticResource IconFont}" FontSize="16" Foreground="{StaticResource MutedBrush}"
+                                                           VerticalAlignment="Center" Margin="0,0,14,0"/>
+                                                <StackPanel Grid.Column="1">
+                                                    <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}"/>
+                                                    <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                                                        <TextBlock Text="{Binding Detail}" Foreground="{Binding DetailBrush}" FontSize="11.5" TextTrimming="CharacterEllipsis"/>
+                                                    </StackPanel>
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="2" Text="{Binding Size}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" Margin="14,0,12,0"
+                                                           ToolTip="O que vai ocupar no armazenamento USB da TV"/>
+                                                <Button Grid.Column="3" Style="{StaticResource DeleteButton}" Content="&#xE711;" Width="32" Height="32" FontSize="11"
+                                                        Click="PickRemove_Click" Tag="{Binding}" ToolTip="Tirar da lista"/>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+
+                        <!-- espaço na pen: usado · já na fila · esta seleção -->
+                        <Grid Margin="0,14,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,20,0">
+                                <Grid>
+                                    <TextBlock x:Name="PickSummary" FontSize="13" FontWeight="SemiBold"/>
+                                    <TextBlock x:Name="PickSpace" FontSize="11.5" Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Right"/>
+                                </Grid>
+                                <Grid x:Name="SpaceBar" Height="8" Margin="0,8,0,0" ClipToBounds="True">
+                                    <Border CornerRadius="4" Background="{StaticResource Surface3Brush}"/>
+                                    <Grid x:Name="SpaceSegments">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition x:Name="SpaceUsedCol" Width="0*"/>
+                                            <ColumnDefinition x:Name="SpaceQueuedCol" Width="0*"/>
+                                            <ColumnDefinition x:Name="SpacePickCol" Width="0*"/>
+                                            <ColumnDefinition x:Name="SpaceFreeCol" Width="1*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Border Grid.Column="0" Background="#5D6578" CornerRadius="4,0,0,4" ToolTip="Já ocupado no USB"/>
+                                        <Border Grid.Column="1" Background="#7C6CF2" ToolTip="Vídeos já na fila para a TV"/>
+                                        <Border x:Name="SpacePickFill" Grid.Column="2" Background="{StaticResource AccentBrush}" ToolTip="Estes vídeos"/>
+                                    </Grid>
+                                </Grid>
+                                <TextBlock x:Name="PickWarning" FontSize="11.5" Margin="0,7,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button x:Name="PickAddButton" Style="{StaticResource GhostButton}" Height="44" Padding="16,0" Click="Files_Click">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE710;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center"/>
+                                        <TextBlock Text="Adicionar…" Margin="8,0,0,0" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="PickSendButton" Style="{StaticResource PrimaryButton}" Height="44" Padding="22,0" Margin="10,0,0,0" Click="PickSend_Click" IsEnabled="False">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE724;" FontFamily="{StaticResource IconFont}" FontSize="14" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="PickSendLabel" Text="Enviar para a TV" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+
+                    <CheckBox x:Name="OpenOnSendToggle" Style="{StaticResource Toggle}" HorizontalAlignment="Left" Margin="0,14,0,0"
+                              Checked="OpenOnSend_Changed" Unchecked="OpenOnSend_Changed">
+                        <TextBlock Text="Abrir a app na TV ao enviar" Margin="0,0,12,0"/>
+                    </CheckBox>
                 </StackPanel>
             </Border>
 
@@ -246,19 +362,24 @@
                         </Border>
                     </Grid>
                     <TextBlock Text="Ainda não enviaste vídeos" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,16,0,0"/>
-                    <TextBlock Text="Cola um link em cima e carrega em Enviar." Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                    <TextBlock Text="Cola um link em cima, ou arrasta vídeos do PC para aqui." Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center" Margin="0,4,0,0"/>
                 </StackPanel>
             </Grid>
         </Grid>
 
         <!-- espaço na pen USB da TV (canto inferior direito) -->
-        <Border x:Name="UsbBox" Grid.Row="1" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,18" Width="320"
+        <Border x:Name="UsbBox" Grid.Row="1" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,18" Width="380"
                 Padding="14,10" CornerRadius="12" Background="#E6131722" BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
-                ToolTip="Pen USB ligada à TV (onde ficam os vídeos)" Visibility="Collapsed">
+                ToolTip="Pen ou disco USB ligado à TV (onde ficam os vídeos)" Visibility="Collapsed">
             <StackPanel>
+                <!-- título à esquerda e números à direita, em colunas: nunca se sobrepõem (o título encolhe com "…") -->
                 <Grid>
-                    <TextBlock x:Name="UsbLabel" Text="Pen USB da TV" FontSize="12" FontWeight="SemiBold"/>
-                    <TextBlock x:Name="UsbNums" FontSize="11.5" Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Right"/>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="UsbLabel" Text="USB da TV" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,0,12,0"/>
+                    <TextBlock x:Name="UsbNums" Grid.Column="1" FontSize="11.5" Foreground="{StaticResource MutedBrush}"/>
                 </Grid>
                 <Grid Height="7" Margin="0,8,0,0">
                     <Border CornerRadius="3.5" Background="{StaticResource Surface3Brush}"/>

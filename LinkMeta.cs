@@ -60,6 +60,55 @@ public static partial class LinkMeta
         return (link, null);
     }
 
+    /// <summary>Extensões de vídeo aceites ao escolher ficheiros do PC.</summary>
+    public static readonly string[] VideoExtensions =
+        [".mkv", ".mp4", ".m4v", ".mov", ".avi", ".wmv", ".ts", ".m2ts", ".mts", ".webm", ".mpg", ".mpeg", ".vob", ".flv", ".ogv", ".3gp", ".divx", ".asf"];
+
+    public static bool IsVideoFile(string path) => VideoExtensions.Contains(System.IO.Path.GetExtension(path).ToLowerInvariant());
+
+    /// <summary>
+    /// Vídeo escolhido no PC: o mesmo que um link, mas o "url" é o caminho do ficheiro.
+    /// Plan: o que vai acontecer (tal como está / converter) e as faixas encontradas.
+    /// </summary>
+    public static async Task<(VideoLink? Link, string? Error, string? Plan)> BuildFromFileAsync(string path, CancellationToken ct)
+    {
+        var name0 = System.IO.Path.GetFileName(path);
+        if (!System.IO.File.Exists(path)) return (null, $"O ficheiro já não existe: {name0}", null);
+        var f = await FfmpegTools.ProbeAsync(path, ct);
+        if (f?.VideoCodec == null) return (null, "Não é um vídeo que se consiga ler.", null);
+
+        string id = Guid.NewGuid().ToString("N")[..10];
+        var extLower = System.IO.Path.GetExtension(path).ToLowerInvariant();
+        var ext = extLower.TrimStart('.').ToUpperInvariant();
+        var title = System.IO.Path.GetFileNameWithoutExtension(path).Replace('.', ' ').Replace('_', ' ').Trim();
+        long fileSize = new System.IO.FileInfo(path).Length;
+
+        // mesmas regras do FfmpegTools.PrepareAsync
+        var audio = f.Info.Audio;
+        var badAudio = audio.Where(a => !MediaFormat.Mp4Audio.Contains(a.Codec)).Select(a => a.Codec.ToUpperInvariant()).Distinct().ToList();
+        bool direct = !f.NeedsConversion && badAudio.Count == 0 && extLower is ".mkv" or ".mp4" or ".m4v" or ".mov";
+        long estOut0 = f.NeedsConversion && f.DurationSec > 0 ? (long)((FfmpegTools.ConvertVideoBitrate + 192_000 * Math.Max(1, audio.Count)) * f.DurationSec / 8) : fileSize;
+        int partsCount = estOut0 > FfmpegTools.MaxPartBytes ? (int)Math.Ceiling(estOut0 / (FfmpegTools.MaxPartBytes * 0.8)) : 1;
+        if (partsCount > 1) direct = false;
+        int subs = await Task.Run(() => SubtitleFinder.Find(path).Count(o => o.IsMatch), ct) + f.Info.Subtitles.Count(x => x.IsText);
+        string plan = f.NeedsConversion ? $"Converte o vídeo ({f.VideoCodec!.ToUpperInvariant()}{(f.Info.Is10Bit && f.VideoCodec == "h264" ? " 10 bits" : "")} → H.264)"
+                    : direct ? "Vai tal como está"
+                    : badAudio.Count > 0 ? $"Converte o áudio ({string.Join(", ", badAudio)} → AAC)"
+                    : partsCount > 1 ? "Copiado sem perda"
+                    : "Passa a MP4 sem perda";
+        if (partsCount > 1) plan += $" · em ≈ {partsCount} partes (a TV não grava ficheiros com mais de 2 GB)";
+        plan += $" · {f.Info.VideoSummary} · {audio.Count} {(audio.Count == 1 ? "áudio" : "áudios")} · " +
+                (subs == 0 ? "sem legendas" : subs == 1 ? "1 legenda" : $"{subs} legendas");
+
+        long estimate = estOut0;
+        var thumb = await FfmpegTools.ThumbnailAsync(path, f.DurationSec, ct);
+        var link = new VideoLink(id, path, LinkKind.Video, title, thumb,
+            $"PC · {ext} · {f.Describe}{(f.NeedsConversion ? " → H.264" : "")}",
+            null, DateTime.UtcNow, f.NeedsConversion, f.VideoCodec, f.DurationSec,
+            Status: LinkStatus.Preparing, SizeBytes: estimate, SizeIsEstimate: !direct);
+        return (link, null, plan);
+    }
+
     /// <summary>Tamanho aproximado do MP4 final (antes de o preparar).</summary>
     private static async Task<long> EstimateSizeAsync(Uri url, MediaFormat f, CancellationToken ct)
     {

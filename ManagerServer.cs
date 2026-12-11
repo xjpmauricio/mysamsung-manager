@@ -12,7 +12,9 @@ namespace MySamsungManager;
 /// Servidor HTTP mínimo para a app da TV (porta fixa — o endereço vai dentro da app quando é instalada):
 ///   GET  /api/links                    → lista de vídeos (+ pedido de "play" do PC)
 ///   POST /api/links/{id}/delete        → apagar a partir da TV
-///   GET  /files/{id}.mp4               → o MP4 preparado, para a TV descarregar para a pen (suporta Range)
+///   GET  /files/{id}.mp4 (ou .mkv)     → o vídeo preparado, para a TV descarregar para a pen (suporta Range)
+///   GET  /files/{id}.s{N}.srt          → legendas (UTF-8)
+///   GET  /files/{id}.p{NN}.mkv         → parte de um vídeo com mais de 2 GB (a TV não grava ficheiros maiores)
 ///   GET  /api/progress?id=&amp;p=&amp;done=&amp;error= → progresso da receção na TV
 ///   GET  /api/tvinfo?...               → espaço da TV e da pen USB
 ///   GET  /api/log?m=                   → mensagens de diagnóstico da app da TV
@@ -104,7 +106,7 @@ public sealed partial class ManagerServer : IDisposable
                 if (file.Success && method is "GET" or "HEAD")
                 {
                     Log.Write($"ficheiro {method} {path} | {string.Join(" | ", headers.Select(h => h.Key + ": " + h.Value))}");
-                    try { await ServeFileAsync(s, method, file.Groups[1].Value, headers.GetValueOrDefault("range"), ct); }
+                    try { await ServeFileAsync(s, method, file.Groups[1].Value, file.Groups[2].Value, headers.GetValueOrDefault("range"), ct); }
                     catch (Exception ex) { Log.Write($"ficheiro {path}: ligação terminou ({ex.GetType().Name}: {ex.Message})"); }
                     return;
                 }
@@ -178,10 +180,14 @@ public sealed partial class ManagerServer : IDisposable
     }
 
     /// <summary>Envia o MP4 preparado; aceita "Range: bytes=N-" (o gestor de downloads da TV pode retomar).</summary>
-    private async Task ServeFileAsync(NetworkStream s, string method, string id, string? range, CancellationToken ct)
+    private async Task ServeFileAsync(NetworkStream s, string method, string id, string suffix, string? range, CancellationToken ct)
     {
-        var path = Preparer.FileFor(id);
-        if (!File.Exists(path)) { await SendAsync(s, 404, "text/plain", "ainda não está pronto"); return; }
+        var link = _store.Get(id);
+        string? path = null, type = "video/mp4";
+        if (link != null && suffix.EndsWith(".srt")) { path = Path.Combine(Preparer.FilesDir, id + suffix); type = "application/x-subrip; charset=utf-8"; }
+        else if (link != null && suffix.StartsWith(".p")) { path = Path.Combine(Preparer.FilesDir, id + suffix); type = "video/x-matroska"; }
+        else if (link != null && suffix == "." + link.Ext) { path = Preparer.FileFor(link); if (link.Ext != "mp4") type = "video/x-matroska"; }
+        if (path == null || !File.Exists(path)) { await SendAsync(s, 404, "text/plain", "ainda não está pronto"); return; }
         await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 20, true);
         long len = fs.Length, start = 0, end = len - 1;
         bool partial = false;
@@ -196,11 +202,11 @@ public sealed partial class ManagerServer : IDisposable
         long count = end - start + 1;
         var sb = new StringBuilder();
         sb.Append(partial ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n")
-          .Append("Content-Type: video/mp4\r\n")
+          .Append($"Content-Type: {type}\r\n")
           .Append($"Content-Length: {count}\r\n")
           .Append("Accept-Ranges: bytes\r\n");
         if (partial) sb.Append($"Content-Range: bytes {start}-{end}/{len}\r\n");
-        sb.Append($"Content-Disposition: attachment; filename=\"{id}.mp4\"\r\n")
+        sb.Append($"Content-Disposition: attachment; filename=\"{id}{suffix}\"\r\n")
           .Append("Access-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n");
         await s.WriteAsync(Encoding.ASCII.GetBytes(sb.ToString()), ct);
         if (method == "HEAD") return;
@@ -267,7 +273,7 @@ public sealed partial class ManagerServer : IDisposable
     }
 
     [GeneratedRegex(@"^/api/links/([A-Za-z0-9]{1,32})(?:/delete)?$")] private static partial Regex DeleteRx();
-    [GeneratedRegex(@"^/files/([A-Za-z0-9]{1,32})\.mp4$")] private static partial Regex FileRx();
+    [GeneratedRegex(@"^/files/([A-Za-z0-9]{1,32})(\.s\d{1,2}\.srt|\.p\d{2}\.mkv|\.mp4|\.mkv|\.m4v|\.mov)$")] private static partial Regex FileRx();
     [GeneratedRegex(@"bytes=(\d+)-(\d*)")] private static partial Regex RangeRx();
     [GeneratedRegex(@"^/thumbs/([A-Za-z0-9]{1,32})\.jpg$")] private static partial Regex ThumbRx();
 }

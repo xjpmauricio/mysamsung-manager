@@ -9,6 +9,8 @@ public sealed class AppSettings
     public bool OpenOnSend { get; set; } = true;
     public string? TvUdn { get; set; }
     public string? TvAddress { get; set; }
+    /// <summary>Última pasta de onde se escolheram vídeos.</summary>
+    public string? LastFolder { get; set; }
     /// <summary>Autorização da API remota da Samsung (UDN → token). Nunca vai para o log.</summary>
     public Dictionary<string, string> SamsungTokens { get; set; } = new();
 

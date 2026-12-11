@@ -6,22 +6,39 @@ using System.Text.RegularExpressions;
 namespace MySamsungManager;
 
 /// <summary>Formato de um vídeo (lido pelo ffmpeg) e se a TV o consegue reproduzir sozinha.</summary>
-public sealed record MediaFormat(string? VideoCodec, string? AudioCodec, double DurationSec, int BitrateKbps)
+public sealed record MediaFormat(string? VideoCodec, string? AudioCodec, double DurationSec, int BitrateKbps, MediaInfo Info)
 {
-    // TV Samsung de 2018 (Tizen 4): H.264, HEVC, VP8/VP9; sem AV1.
-    private static readonly string[] TvVideo = ["h264", "hevc", "vp8", "vp9", "mpeg4", "mpeg2video"];
-    // áudio que pode ir tal como está dentro de um MP4 e que a TV lê
+    // TV Samsung de 2018 (Tizen 4): H.264 (8 bits), HEVC, VP9, MPEG-4; sem AV1, VC-1, nem H.264 de 10 bits.
+    private static readonly string[] TvVideo = ["h264", "hevc", "vp9", "mpeg4"];
+    // áudio que pode ir tal como está (MP4/MKV) e que a TV lê; DTS e TrueHD não (Samsung 2018+)
     public static readonly string[] Mp4Audio = ["aac", "mp3", "ac3", "eac3"];
 
-    public bool NeedsConversion => VideoCodec != null && !TvVideo.Contains(VideoCodec);
+    public bool NeedsConversion => VideoCodec != null && (!TvVideo.Contains(VideoCodec) || (VideoCodec == "h264" && Info.Is10Bit));
 
     public string Describe => string.Join(" / ", new[] { VideoCodec, AudioCodec }.Where(c => c != null)).ToUpperInvariant();
 }
+
+/// <summary>Faixa de áudio do ficheiro que vai para a TV (pela mesma ordem do ficheiro).</summary>
+public sealed record AudioInfo(string? Lang, string Name, string Detail, bool Default);
+
+/// <summary>Legendas (.srt UTF-8 em /files/{id}.s{N}.srt). Group: "file" = .srt ao lado do filme; "embedded" = dentro do ficheiro.</summary>
+public sealed record SubInfo(int N, string? Lang, string Name, string Detail, string Group, bool Forced);
+
+/// <summary>Uma parte de um vídeo grande (/files/{id}.p{NN}.mkv): a TV não grava ficheiros com mais de 2 GB.</summary>
+public sealed record PartInfo(int N, long Bytes, double Start, double Duration);
+
+/// <summary>Resultado da preparação.</summary>
+public sealed record PrepareResult(bool Ok, string? Error, string Ext = "mp4", string? DirectPath = null, string? VideoInfo = null,
+    IReadOnlyList<AudioInfo>? Audio = null, IReadOnlyList<SubInfo>? Subs = null, int Width = 0, int Height = 0,
+    IReadOnlyList<PartInfo>? Parts = null);
 
 public static partial class FfmpegTools
 {
     /// <summary>Bitrate de vídeo usado ao converter (H.264 até 1080p).</summary>
     public const int ConvertVideoBitrate = 5_000_000;
+
+    /// <summary>Tamanho máximo de cada ficheiro na pen (a TV falha aos 2 GiB = 2 147 483 648 bytes).</summary>
+    public const long MaxPartBytes = 1_900_000_000;
 
     public static string Path => System.IO.Path.Combine(AppContext.BaseDirectory, "tools", "ffmpeg.exe");
     public static bool Available => File.Exists(Path);
@@ -32,12 +49,13 @@ public static partial class FfmpegTools
     public static async Task<MediaFormat?> ProbeAsync(string url, CancellationToken ct)
     {
         if (!Available) return null;
-        var (code, _, err) = await RunAsync(["-hide_banner", "-rw_timeout", "15000000", "-i", url], TimeSpan.FromSeconds(30), ct);
+        bool local = File.Exists(url);
+        var (code, _, err) = await RunAsync(local ? ["-hide_banner", "-i", url] : ["-hide_banner", "-rw_timeout", "15000000", "-i", url], TimeSpan.FromSeconds(30), ct);
         string? v = VideoRx().Match(err) is { Success: true } vm ? vm.Groups[1].Value : null;
         string? a = AudioRx().Match(err) is { Success: true } am ? am.Groups[1].Value : null;
         double dur = DurRx().Match(err) is { Success: true } dm && TimeSpan.TryParse(dm.Groups[1].Value, CultureInfo.InvariantCulture, out var d) ? d.TotalSeconds : 0;
         int br = BitrateRx().Match(err) is { Success: true } bm ? int.Parse(bm.Groups[1].Value, CultureInfo.InvariantCulture) : 0;
-        return v == null && a == null ? null : new MediaFormat(v, a, dur, br);
+        return v == null && a == null ? null : new MediaFormat(v, a, dur, br, MediaProbe.Parse(url, err));
     }
 
     /// <summary>
@@ -68,65 +86,206 @@ public static partial class FfmpegTools
     }
 
     /// <summary>
-    /// Prepara o MP4 que vai para a pen da TV: copia o vídeo se a TV o lê (rápido, sem perda) ou converte para H.264
-    /// (placa gráfica). O áudio vai como está se for AAC/MP3/AC3/E-AC3; senão AAC. "faststart" para tocar de imediato.
+    /// Prepara o vídeo que vai para a pen da TV:
+    ///  • ficheiro do PC (.mkv/.mp4/.mov) que a TV já lê → vai tal como está (só se extraem as legendas);
+    ///  • senão um MP4: vídeo copiado (sem perda) ou convertido para H.264 (placa gráfica); todas as faixas de áudio
+    ///    (AAC/MP3/AC3/E-AC3 tal como estão, as outras em AAC); legendas de texto à parte, em .srt UTF-8.
+    /// As legendas vêm dos .srt ao lado do filme (mesmos critérios do TV Player) e das faixas de texto do ficheiro.
     /// </summary>
-    public static async Task<(bool Ok, string? Error)> PrepareAsync(VideoLink link, string outFile, Action<double> progress, CancellationToken ct)
+    public static async Task<PrepareResult> PrepareAsync(VideoLink link, string outFile, Action<double> progress, CancellationToken ct)
     {
+        bool local = File.Exists(link.Url);
         var fmt = await ProbeAsync(link.Url, ct);
-        if (fmt?.VideoCodec == null) return (false, "O vídeo deixou de estar acessível (o link pode ter expirado).");
-        var enc = fmt.NeedsConversion ? await EncoderProbe.Value : null;
+        if (fmt?.VideoCodec == null)
+            return new(false, local ? "O ficheiro já não existe no PC (ou não é um vídeo)." : "O vídeo deixou de estar acessível (o link pode ter expirado).");
+        var info = fmt.Info;
+        var dir = System.IO.Path.GetDirectoryName(outFile)!;
 
-        var args = new List<string> { "-hide_banner", "-nostdin", "-loglevel", "error", "-rw_timeout", "30000000" };
-        if (fmt.NeedsConversion) args.AddRange(["-hwaccel", "cuda"]);
-        args.AddRange(["-i", link.Url, "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn"]);
-        if (fmt.NeedsConversion)
+        // áudio: todas as faixas (sem repetidas — as listas HLS repetem a mesma faixa em cada variante)
+        var audio = info.Audio.GroupBy(x => (x.Language, x.Title, x.Codec, x.Channels)).Select(g => g.First()).ToList();
+        bool audioOk = audio.All(x => MediaFormat.Mp4Audio.Contains(x.Codec));
+        var ext = System.IO.Path.GetExtension(link.Url).ToLowerInvariant();
+        bool direct = local && !fmt.NeedsConversion && audioOk && audio.Count == info.Audio.Count && ext is ".mkv" or ".mp4" or ".m4v" or ".mov";
+
+        // A TV (Tizen 4) não consegue gravar ficheiros com mais de 2 GB: os vídeos maiores vão em partes .mkv
+        // (cortadas em imagens-chave, sem perda); o leitor da TV junta-as num só filme.
+        long estOut = fmt.NeedsConversion && fmt.DurationSec > 0 ? (long)((ConvertVideoBitrate + 192_000 * Math.Max(1, audio.Count)) * fmt.DurationSec / 8)
+                    : local ? new FileInfo(link.Url).Length : link.SizeBytes;
+        double totalDur = fmt.DurationSec > 0 ? fmt.DurationSec : link.DurationSec;
+        bool split = estOut > MaxPartBytes && totalDur > 0;
+        if (split) direct = false;
+        double segTime = split ? Math.Max(60, Math.Floor(totalDur * (MaxPartBytes * 0.8) / estOut)) : 0;
+        string PartFile(int n) => System.IO.Path.Combine(dir, $"{link.Id}.p{n:00}.mkv");
+        var partList = System.IO.Path.Combine(dir, $"{link.Id}.parts.csv");
+
+        var textSubs = info.Subtitles.Where(x => x.IsText).ToList();
+        var imageSubs = info.Subtitles.Count - textSubs.Count;
+        string SubTmp(EmbeddedSubtitle x) => System.IO.Path.Combine(dir, $"{link.Id}.e{x.Order}.srt");
+        string? enc = !direct && fmt.NeedsConversion ? await EncoderProbe.Value : null;
+
+        List<string> BuildArgs()
         {
-            args.AddRange(["-vf", "scale=-2:'min(1080,ih)':flags=bicubic,format=yuv420p"]);
-            args.AddRange(enc switch
+            var args = new List<string> { "-hide_banner", "-nostdin", "-loglevel", "error" };
+            if (!local) args.AddRange(["-rw_timeout", "30000000"]);
+            if (!direct && fmt.NeedsConversion) args.AddRange(["-hwaccel", "cuda"]);
+            args.AddRange(["-progress", "pipe:1", "-nostats", "-i", link.Url]);
+            if (!direct)
             {
-                "h264_nvenc" => ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-b:v", "5M", "-maxrate", "8M", "-bufsize", "10M"],
-                "h264_qsv" => ["-c:v", "h264_qsv", "-preset", "medium", "-b:v", "5M"],
-                "h264_amf" => ["-c:v", "h264_amf", "-quality", "balanced", "-b:v", "5M"],
-                _ => ["-c:v", "libx264", "-preset", "fast", "-crf", "21"],
-            });
-            args.AddRange(["-g", "48", "-profile:v", "high"]);
+                args.AddRange(["-map", $"0:{VideoIndex(info)}"]);
+                foreach (var x in audio) args.AddRange(["-map", $"0:{x.Index}"]);
+                if (fmt.NeedsConversion)
+                {
+                    args.AddRange(["-vf", "scale=-2:'min(1080,ih)':flags=bicubic,format=yuv420p"]);
+                    args.AddRange(enc switch
+                    {
+                        "h264_nvenc" => ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-b:v", "5M", "-maxrate", "8M", "-bufsize", "10M"],
+                        "h264_qsv" => ["-c:v", "h264_qsv", "-preset", "medium", "-b:v", "5M"],
+                        "h264_amf" => ["-c:v", "h264_amf", "-quality", "balanced", "-b:v", "5M"],
+                        _ => ["-c:v", "libx264", "-preset", "fast", "-crf", "21"],
+                    });
+                    args.AddRange(["-g", "48", "-profile:v", "high"]);
+                }
+                else
+                {
+                    args.AddRange(["-c:v", "copy"]);
+                    if (fmt.VideoCodec == "hevc" && !split) args.AddRange(["-tag:v", "hvc1"]);
+                    if (fmt.VideoCodec == "mpeg4") args.AddRange(["-bsf:v", "mpeg4_unpack_bframes"]); // DivX/Xvid de .avi
+                }
+                for (int k = 0; k < audio.Count; k++)
+                {
+                    var x = audio[k];
+                    if (MediaFormat.Mp4Audio.Contains(x.Codec)) args.AddRange([$"-c:a:{k}", "copy"]);
+                    else
+                    {
+                        bool multi = x.Channels is "5.1" or "7.1";
+                        args.AddRange([$"-c:a:{k}", "aac", $"-b:a:{k}", multi ? "384k" : "192k", $"-ac:a:{k}", multi ? "6" : "2"]);
+                    }
+                    args.AddRange([$"-disposition:a:{k}", k == 0 ? "default" : "0"]);
+                }
+                if (split)
+                    args.AddRange(["-f", "segment", "-segment_time", segTime.ToString(CultureInfo.InvariantCulture), "-reset_timestamps", "1",
+                                   "-segment_format", "matroska", "-segment_list", partList, "-segment_list_type", "csv", "-y",
+                                   System.IO.Path.Combine(dir, $"{link.Id}.p%02d.mkv")]);
+                else args.AddRange(["-movflags", "+faststart", "-f", "mp4", "-y", outFile]);
+            }
+            foreach (var x in textSubs) args.AddRange(["-map", $"0:{x.Index}", "-c:s", "srt", "-f", "srt", "-y", SubTmp(x)]);
+            return args;
         }
-        else
-        {
-            args.AddRange(["-c:v", "copy"]);
-            if (fmt.VideoCodec == "hevc") args.AddRange(["-tag:v", "hvc1"]);
-        }
-        if (fmt.AudioCodec != null && MediaFormat.Mp4Audio.Contains(fmt.AudioCodec)) args.AddRange(["-c:a", "copy"]);
-        else args.AddRange(["-c:a", "aac", "-b:a", "160k", "-ac", "2"]);
-        args.AddRange(["-movflags", "+faststart", "-progress", "pipe:1", "-nostats", "-f", "mp4", "-y", outFile]);
 
-        Log.Write($"preparar {link.Id}: {(fmt.NeedsConversion ? $"converter ({enc})" : "copiar")} {fmt.Describe}");
-        var psi = new ProcessStartInfo(Path) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-        foreach (var a in args) psi.ArgumentList.Add(a);
-        using var p = Process.Start(psi)!;
-        ChildProcessKiller.Track(p);
-        var errTask = p.StandardError.ReadToEndAsync();
-        using var reg = ct.Register(() => { try { if (!p.HasExited) p.Kill(true); } catch { } });
-        string? line;
-        double dur = fmt.DurationSec > 0 ? fmt.DurationSec : link.DurationSec;
-        while ((line = await p.StandardOutput.ReadLineAsync()) != null)
+        bool run = !direct || textSubs.Count > 0;
+        if (!direct)
         {
-            if (line.StartsWith("out_time_us=") && dur > 0 && long.TryParse(line[12..], out var us) && us > 0)
-                progress(Math.Min(0.99, us / 1e6 / dur));
+            // a cópia/conversão fica no disco do PC até a TV a receber
+            try
+            {
+                var drive = new DriveInfo(System.IO.Path.GetPathRoot(System.IO.Path.GetFullPath(outFile))!);
+                if (estOut > 0 && drive.AvailableFreeSpace < estOut + (500L << 20))
+                    return new(false, $"Sem espaço no disco do PC ({drive.Name.TrimEnd('\\')}) para preparar o vídeo: precisa de ≈ {LinkItem.FormatSize(estOut)}, há {LinkItem.FormatSize(drive.AvailableFreeSpace)} livres.");
+            }
+            catch { }
         }
-        await p.WaitForExitAsync(CancellationToken.None);
-        var err = await errTask;
-        if (ct.IsCancellationRequested) return (false, "cancelado");
-        if (p.ExitCode != 0)
+        Log.Write($"preparar {link.Id}: {(direct ? "ficheiro tal como está" : fmt.NeedsConversion ? $"converter ({enc})" : split ? "copiar em partes" : "copiar para MP4")} {fmt.Describe} · " +
+                  $"{audio.Count} áudio · {textSubs.Count} legendas de texto{(imageSubs > 0 ? $" · {imageSubs} de imagem ignoradas" : "")}" +
+                  (split ? $" · partes de {segTime / 60:0} min (≈ {LinkItem.FormatSize(estOut)} no total)" : ""));
+
+        List<PartInfo>? parts = null;
+        for (int attempt = 0; run; attempt++)
         {
-            Log.Write($"preparar {link.Id} falhou: {err}");
-            var last = err.Split('\n', StringSplitOptions.RemoveEmptyEntries).LastOrDefault()?.Trim();
-            return (false, "Não foi possível preparar o vídeo" + (last != null ? $": {last}" : "."));
+            var psi = new ProcessStartInfo(Path) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (var x in BuildArgs()) psi.ArgumentList.Add(x);
+            using var p = Process.Start(psi)!;
+            ChildProcessKiller.Track(p);
+            var errTask = p.StandardError.ReadToEndAsync();
+            using var reg = ct.Register(() => { try { if (!p.HasExited) p.Kill(true); } catch { } });
+            string? line;
+            while ((line = await p.StandardOutput.ReadLineAsync()) != null)
+            {
+                if (line.StartsWith("out_time_us=") && totalDur > 0 && long.TryParse(line[12..], out var us) && us > 0)
+                    progress(Math.Min(0.99, us / 1e6 / totalDur));
+            }
+            await p.WaitForExitAsync(CancellationToken.None);
+            var err = await errTask;
+            if (ct.IsCancellationRequested) { DeleteTemp(textSubs.Select(SubTmp)); return new(false, "cancelado"); }
+            if (p.ExitCode != 0)
+            {
+                Log.Write($"preparar {link.Id} falhou: {err}");
+                DeleteTemp(textSubs.Select(SubTmp));
+                var last = err.Split('\n', StringSplitOptions.RemoveEmptyEntries).LastOrDefault()?.Trim();
+                return new(false, "Não foi possível preparar o vídeo" + (last != null ? $": {last}" : "."));
+            }
+            if (!split) break;
+
+            // partes: início/duração de cada uma (lista do ffmpeg) e tamanho; uma parte grande demais → partes mais curtas
+            parts = [];
+            foreach (var row in File.ReadAllLines(partList))
+            {
+                var c = row.Split(',');
+                if (c.Length < 3) continue;
+                int n = parts.Count;
+                double st = double.Parse(c[1], CultureInfo.InvariantCulture), en = double.Parse(c[2], CultureInfo.InvariantCulture);
+                parts.Add(new PartInfo(n, new FileInfo(PartFile(n)).Length, st, en - st));
+            }
+            DeleteTemp([partList]);
+            if (parts.Count > 0 && parts.All(x => x.Bytes <= MaxPartBytes * 1.08)) break;
+            Log.Write($"preparar {link.Id}: parte grande demais ({LinkItem.FormatSize(parts.Count > 0 ? parts.Max(x => x.Bytes) : 0)}) — a cortar em partes mais curtas");
+            for (int n = 0; n < Math.Max(parts.Count, 100); n++) DeleteTemp([PartFile(n)]);
+            if (attempt >= 3) return new(false, "Não foi possível dividir o vídeo em partes de menos de 2 GB.");
+            segTime = Math.Max(30, Math.Floor(segTime * 0.65));
+            parts = null;
         }
+        if (parts != null) Log.Write($"preparar {link.Id}: {parts.Count} partes ({string.Join(", ", parts.Select(x => LinkItem.FormatSize(x.Bytes)))})");
+
+        // ---- legendas: .srt do filme (no PC) + faixas de texto do ficheiro → /files/{id}.s{N}.srt ----
+        var subs = new List<SubInfo>();
+        void AddSub(IReadOnlyList<SubtitleCue> cues, string? lang, string name, string detail, string group, bool forced)
+        {
+            if (cues.Count == 0) return;
+            int n = subs.Count;
+            File.WriteAllText(System.IO.Path.Combine(dir, $"{link.Id}.s{n}.srt"), SrtParser.Write(cues), new System.Text.UTF8Encoding(false));
+            subs.Add(new SubInfo(n, lang == null ? null : Languages.Normalize(lang), name, detail, group, forced));
+        }
+        if (local)
+            foreach (var o in SubtitleFinder.Find(link.Url).Where(o => o.IsMatch && o.Cues != null))
+                AddSub(o.Cues!, o.Language, o.Title, o.Detail.Replace("\n", " · "), "file", o.Detail.Contains("forçadas"));
+        foreach (var x in textSubs)
+        {
+            var tmp = SubTmp(x);
+            try
+            {
+                if (!File.Exists(tmp)) continue;
+                var cues = SrtParser.Parse(File.ReadAllText(tmp));
+                if (cues.Count == 0) continue;
+                var lang = x.Language ?? Languages.Detect(string.Join("\n", cues.Take(600).Select(c => c.Text))).Code;
+                var o = SubtitleFinder.FromEmbedded(x with { Language = lang });
+                var detail = o.Detail.Replace("\n", " · ").Replace(" · texto", "") + $" · {cues.Count} falas";
+                AddSub(cues, lang, o.Title, detail, "embedded", x.Forced);
+            }
+            catch (Exception ex) { Log.Write($"legendas {link.Id}/{x.Order}: {ex.Message}"); }
+            finally { DeleteTemp([tmp]); }
+        }
+
+        var audioOut = new List<AudioInfo>();
+        for (int k = 0; k < audio.Count; k++)
+        {
+            var x = audio[k];
+            var codec = direct || MediaFormat.Mp4Audio.Contains(x.Codec) ? x.Codec.ToUpperInvariant() : "AAC";
+            var name = Languages.Name(x.Language);
+            audioOut.Add(new AudioInfo(x.Language == null ? null : Languages.Normalize(x.Language),
+                string.IsNullOrEmpty(name) ? $"Faixa {k + 1}" : name,
+                string.Join(" · ", new[] { x.Title, codec, x.Channels }.Where(t => !string.IsNullOrWhiteSpace(t)).Distinct()),
+                direct ? x.IsDefault : k == 0));
+        }
+        if (direct && !audioOut.Any(x => x.Default) && audioOut.Count > 0) audioOut[0] = audioOut[0] with { Default = true };
+
+        var summary = fmt.NeedsConversion ? $"H.264 {Math.Min(info.Width, info.Width * 1080 / Math.Max(1, info.Height))}×{Math.Min(1080, info.Height)}" : info.VideoSummary;
         progress(1);
-        return (true, null);
+        return new(true, null, direct ? ext.TrimStart('.') : parts != null ? "mkv" : "mp4", direct ? link.Url : null, summary, audioOut, subs, info.Width, info.Height, parts);
     }
+
+    /// <summary>Índice (no ficheiro) da faixa de vídeo principal (não a capa/imagem anexada).</summary>
+    private static int VideoIndex(MediaInfo info) => info.VideoIndex >= 0 ? info.VideoIndex : 0;
+
+    private static void DeleteTemp(IEnumerable<string> files) { foreach (var f in files) try { File.Delete(f); } catch { } }
 
     private static readonly System.Net.Http.HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
 

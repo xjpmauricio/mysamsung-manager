@@ -2,7 +2,15 @@
 
 App do PC (WPF / .NET 8) que gere a app [mysamsung](https://github.com/xjpmauricio/mysamsung) da TV Samsung.
 
-- Cola o link de um vídeo (.mp4, .mkv, .m3u8…) e envia-o para a TV; YouTube e páginas web são recusados.
+- Dois separadores: **Link** (cola o link de um vídeo .mp4, .mkv, .m3u8…; YouTube e páginas web são recusados) e
+  **Vídeos do PC** (vários de uma vez: botão, arrastar ficheiros ou pastas, ou `MySamsungManager.exe filme.mkv [--send]`).
+  Cada vídeo mostra o tamanho que vai ocupar e o que lhe vai acontecer; a barra da pen soma o já ocupado, o que está na
+  fila e a seleção — se não couber, o envio fica bloqueado com o que falta. Vídeos com mais de 2 GB vão em partes (a TV não grava ficheiros maiores), cortadas sem perda; o leitor da TV junta-as num só filme.
+- Ficheiros do PC .mkv/.mp4/.mov que a TV lê (H.264 8 bits, HEVC, VP9; AAC, AC3, E-AC3, MP3) vão **tal como estão** (sem cópia);
+  os outros passam a MP4 (vídeo copiado, ou H.264 se for preciso; áudio DTS/TrueHD/… em AAC).
+- Todas as faixas de áudio vão para a TV; as legendas vêm dos .srt ao lado do filme (mesmo nome, `Filme.pt.srt`, pasta `Subs`,
+  título parecido; língua detetada pelo conteúdo; .srt com várias línguas separado) e das faixas de texto do ficheiro —
+  mesmo código do TV Player (`Languages.cs`, `Subtitles.cs`, `SrtLanguageSplitter.cs`, `MediaProbe.cs`). Legendas de imagem (PGS) não.
 - Prepara um MP4 que a TV lê (cópia sem perda, ou conversão H.264 com NVDEC+NVENC para formatos como AV1),
   com barra de progresso; a TV descarrega-o para a pen USB e depois o PC apaga a sua cópia.
 - Tiles iguais aos da TV, com imagem tirada a ~15% do vídeo, tamanho e estado; espaço da pen da TV no canto;
@@ -10,7 +18,7 @@ App do PC (WPF / .NET 8) que gere a app [mysamsung](https://github.com/xjpmauric
 - Servidor HTTP na porta **8790** para a app da TV:
   - `GET /api/links` — lista (+ pedido de "play" do PC)
   - `POST /api/links/{id}/delete` — apagar a partir da TV
-  - `GET /files/{id}.mp4` — o MP4 preparado (suporta Range)
+  - `GET /files/{id}.mp4` (ou `.mkv`) — o vídeo preparado (suporta Range); `GET /files/{id}.s{N}.srt` — legendas UTF-8
   - `GET /thumbs/{id}.jpg` — imagem do tile
   - `GET /api/progress`, `/api/tvinfo`, `/api/log` — progresso da receção, espaço da pen, diagnóstico
 - Abre a app na TV pela API remota da Samsung (da 1.ª vez a TV pede "Permitir").

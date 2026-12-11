@@ -43,7 +43,24 @@ public sealed record VideoLink(
     bool SizeIsEstimate = true,
     string? Error = null,
     /// <summary>Instante (s) de onde veio a imagem do tile; 0 = imagem provisória (ou nenhuma).</summary>
-    double ThumbAtSec = 0);
+    double ThumbAtSec = 0,
+    /// <summary>Extensão do ficheiro na pen ("mp4", ou "mkv" quando o ficheiro do PC vai tal como está).</summary>
+    string Ext = "mp4",
+    /// <summary>Ficheiro do PC servido tal como está (não é cópia: nunca se apaga).</summary>
+    string? DirectPath = null,
+    /// <summary>Resumo do vídeo (ex.: "HEVC 3840×2160 HDR").</summary>
+    string? VideoInfo = null,
+    IReadOnlyList<AudioInfo>? Audio = null,
+    IReadOnlyList<SubInfo>? Subs = null,
+    int Width = 0,
+    int Height = 0,
+    /// <summary>Vídeos com mais de 2 GB: as partes (a TV não grava ficheiros maiores); o leitor junta-as.</summary>
+    IReadOnlyList<PartInfo>? Parts = null)
+{
+    /// <summary>Vídeo escolhido no PC (caminho de um ficheiro) em vez de um link.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsLocal => !Url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !Url.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+}
 
 /// <summary>Lista de vídeos guardada em %APPDATA%\MySamsungManager\links.json. Thread-safe (a TV fala pelo servidor).</summary>
 public sealed class LinkStore
