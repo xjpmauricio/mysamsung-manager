@@ -21,6 +21,7 @@ public partial class MainWindow : Window
     private readonly LinkStore _store = new();
     private readonly TvLibrary _library = new();
     private readonly DiskThumbs _diskThumbs = new();
+    private readonly TvRemote _remote = new();
     private readonly ManagerServer _server;
     private readonly Preparer _preparer;
     private readonly ObservableCollection<LinkItem> _items = [];
@@ -34,7 +35,7 @@ public partial class MainWindow : Window
         _store.Load();
         _library.Load();
         _preparer = new Preparer(_store);
-        _server = new ManagerServer(_store, _preparer, _library, _diskThumbs);
+        _server = new ManagerServer(_store, _preparer, _library, _diskThumbs, _remote);
         Tiles.ItemsSource = _items;
         _store.Changed += () => Dispatcher.BeginInvoke(RefreshTiles);
         // separador "Como na TV": redesenha quando a TV manda o estado ou se muda algo aqui
@@ -43,6 +44,10 @@ public partial class MainWindow : Window
         _library.Changed += () => Dispatcher.BeginInvoke(RefreshFolderPick);
         _store.Changed += () => Dispatcher.BeginInvoke(TvTab.Refresh);
         _diskThumbs.Changed += () => Dispatcher.BeginInvoke(TvTab.Refresh);
+        // o leitor da TV no PC: barra no fundo (reserva-lhe o espaço) e leitor em grande
+        Player.Init(_remote, TvTab.PlayerLook);
+        Player.ShownChanged += shown => PlayerSpace.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+        PreviewKeyDown += (_, e) => { if (Player.HandleKey(e.Key)) e.Handled = true; };
         PickList.ItemsSource = _picked; // pode vir da thread do servidor (a TV apagou)
 
         try

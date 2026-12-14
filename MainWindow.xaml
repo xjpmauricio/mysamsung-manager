@@ -154,7 +154,10 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="44"/>
             <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
+        <!-- espaço para a barra do leitor da TV (quando está a dar um vídeo) -->
+        <Border x:Name="PlayerSpace" Grid.Row="2" Height="86" Visibility="Collapsed"/>
 
         <!-- ===== Barra de título ===== -->
         <Grid Background="{StaticResource BgBrush}">
@@ -434,8 +437,11 @@
                 </Grid>
             </StackPanel>
         </Border>
+        <!-- o leitor da TV: barra no fundo e, ao clicar, o leitor em grande (por cima da grelha) -->
+        <local:RemotePlayer x:Name="Player" Grid.Row="1" Grid.RowSpan="2"/>
+
         <!-- confirmação para apagar -->
-        <Grid x:Name="ConfirmOverlay" Grid.Row="0" Grid.RowSpan="2" Background="#B3050608" Visibility="Collapsed"
+        <Grid x:Name="ConfirmOverlay" Grid.Row="0" Grid.RowSpan="3" Background="#B3050608" Visibility="Collapsed"
               MouseLeftButtonDown="ConfirmOverlay_MouseDown">
             <Border Style="{StaticResource Card}" Width="440" Padding="28,26" HorizontalAlignment="Center" VerticalAlignment="Center"
                     MouseLeftButtonDown="ConfirmCard_MouseDown">

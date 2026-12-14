@@ -29,9 +29,14 @@ App do PC (WPF / .NET 8) que gere a app [mysamsung](https://github.com/xjpmauric
   (`GET /diskthumbs/{id}.jpg`, lista em `diskThumbs` no `/api/links`).
 - Separador **Como na TV** (barra de título): o ecrã da app da TV para o rato — pastas com PIN (pedido sempre que se
   entra; a pasta volta a trancar ao mudar de separador ou minimizar), playlists, seleção / selecionar todos, mover,
-  remover da pasta, espaço e duração de cada pasta, e uma barra com o que está a dar na TV (pausa / continuar / parar).
+  remover da pasta, espaço e duração de cada pasta.
   As mudanças vão para a TV como "ops" (`TvLibrary.cs`) e ficam na pen; com a app da TV fechada ficam à espera.
   - `POST /api/library` — estado que a TV manda (pastas, playlists, vídeos, o que está a dar); `ops` e `lib` no `/api/links`
+- **Leitor da TV no PC** (`RemotePlayer`): enquanto a TV dá um vídeo, uma barra no fundo da janela (nos dois
+  separadores; a grelha continua à vista) com imagem, título, linha do tempo e ⟲10 · ▶/❚❚ · 10⟳ · ■. Clicar nela abre o
+  leitor em grande com os mesmos botões do leitor da TV: som, legendas, idioma do áudio e rácio (os mesmos menus).
+  Esc, *Voltar aos filmes* ou clicar fora voltam à barra sem parar o vídeo; *Fechar na TV* fecha o leitor na TV.
+  Com o leitor aberto, a TV troca estado e botões com o PC de ~0,5 em 0,5 s (`POST /api/player`, `TvRemote.cs`).
 - **Limpar lista** em *Vídeos enviados*: os que já estão na TV saem só desta lista (continuam na TV e em *Como na TV*);
   os que falharam saem; os que estão a caminho ficam.
 - Abre a app na TV pela API remota da Samsung (da 1.ª vez a TV pede "Permitir").

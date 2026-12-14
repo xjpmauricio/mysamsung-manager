@@ -62,37 +62,6 @@
                     <TextBlock x:Name="EmptyTitle" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,18,0,6"/>
                     <TextBlock x:Name="EmptyText" FontSize="13" Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="560"/>
                 </StackPanel>
-
-                <!-- o que está a dar na TV: pausa / continuar / parar -->
-                <Border x:Name="NowBar" Grid.Row="3" Margin="0,8,0,0" CornerRadius="14" Padding="16,10" Background="#E6131722"
-                        BorderBrush="{StaticResource LineBrush}" BorderThickness="1" Visibility="Collapsed">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock x:Name="NowIcon" FontFamily="{StaticResource IconFont}" FontSize="18" Foreground="#00C2FF" VerticalAlignment="Center" Text="&#xE7F4;"/>
-                        <StackPanel Grid.Column="1" Margin="14,0" VerticalAlignment="Center">
-                            <TextBlock x:Name="NowTitle" FontSize="13.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                            <TextBlock x:Name="NowInfo" FontSize="11.5" Foreground="{StaticResource MutedBrush}"/>
-                        </StackPanel>
-                        <StackPanel Grid.Column="2" Orientation="Horizontal">
-                            <Button x:Name="NowPauseButton" Style="{StaticResource GhostButton}" Height="38" Padding="14,0" Click="NowPause_Click">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock x:Name="NowPauseIcon" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center" Text="&#xE769;"/>
-                                    <TextBlock x:Name="NowPauseText" Text="Pausa" Margin="8,0,0,0" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </Button>
-                            <Button Style="{StaticResource GhostButton}" Height="38" Padding="14,0" Margin="8,0,0,0" Click="NowStop_Click">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center" Text="&#xE71A;"/>
-                                    <TextBlock Text="Parar" Margin="8,0,0,0" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </Button>
-                        </StackPanel>
-                    </Grid>
-                </Border>
             </Grid>
         </Border>
 

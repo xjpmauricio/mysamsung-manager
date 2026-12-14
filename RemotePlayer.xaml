@@ -1,0 +1,153 @@
+<UserControl x:Class="MySamsungManager.RemotePlayer"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Visibility="Collapsed">
+    <!-- O leitor da TV no PC: barra no fundo (a grelha continua à vista) e, ao clicar nela, o leitor em grande
+         com os mesmos botões do leitor da TV. Esc, "Voltar aos filmes" ou clicar fora voltam à barra. -->
+    <Grid>
+        <!-- ===== leitor em grande ===== -->
+        <Grid x:Name="Big" Background="#D9050608" Visibility="Collapsed" MouseLeftButtonDown="Backdrop_MouseDown">
+            <Border x:Name="BigCard" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="940" Margin="32,24"
+                    CornerRadius="20" Background="#FA0F131C" BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                    MouseLeftButtonDown="Card_MouseDown">
+                <Border.Effect><DropShadowEffect BlurRadius="50" ShadowDepth="10" Opacity="0.6"/></Border.Effect>
+                <StackPanel>
+                    <!-- "ecrã": a imagem do vídeo, com o título por cima -->
+                    <Grid Height="300">
+                        <Border x:Name="Screen" CornerRadius="19,19,0,0" Background="#0B0D12"/>
+                        <Border CornerRadius="19,19,0,0">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                    <GradientStop Color="#99000000" Offset="0"/>
+                                    <GradientStop Color="#33000000" Offset="0.35"/>
+                                    <GradientStop Color="#FA0F131C" Offset="1"/>
+                                </LinearGradientBrush>
+                            </Border.Background>
+                        </Border>
+                        <TextBlock x:Name="ScreenIcon" Text="&#xE7F4;" FontFamily="{StaticResource IconFont}" FontSize="64" Foreground="#33FFFFFF"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,40"/>
+                        <!-- estado ao centro: pausa, a abrir, erro -->
+                        <Border x:Name="StatusBox" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,40" CornerRadius="14" Padding="18,10"
+                                Background="#B3000000" Visibility="Collapsed">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="StatusIcon" FontFamily="{StaticResource IconFont}" FontSize="18" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <TextBlock x:Name="StatusText" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="560"/>
+                            </StackPanel>
+                        </Border>
+                        <Button Style="{StaticResource GhostButton}" Height="36" Padding="14,0" Margin="18,16,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                Click="Collapse_Click" ToolTip="O vídeo continua na TV (Esc)">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE70D;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center"/>
+                                <TextBlock Text="Voltar aos filmes" Margin="8,0,0,0" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource GhostButton}" Height="36" Padding="14,0" Margin="0,16,18,0" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                Click="CloseOnTv_Click" ToolTip="Fecha o leitor na TV (como o botão Voltar do comando)">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE711;" FontFamily="{StaticResource IconFont}" FontSize="11" VerticalAlignment="Center"/>
+                                <TextBlock Text="Fechar na TV" Margin="8,0,0,0" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <StackPanel VerticalAlignment="Bottom" Margin="28,0,28,6">
+                            <TextBlock x:Name="BigLoop" FontSize="12" Foreground="#00C2FF" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                            <TextBlock x:Name="BigTitle" FontSize="24" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- linha do tempo (clicar na duração: tempo que falta, como na TV) -->
+                    <Grid Margin="28,10,28,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="BigTime" Text="0:00:00" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" Width="70"/>
+                        <Slider x:Name="BigSlider" Grid.Column="1" Style="{StaticResource Timeline}" Maximum="1" Margin="8,0"/>
+                        <TextBlock x:Name="BigDur" Grid.Column="2" Text="0:00:00" FontSize="13" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"
+                                   Width="74" TextAlignment="Right" Cursor="Hand" MouseLeftButtonUp="Dur_Click" ToolTip="Duração ou tempo que falta"/>
+                    </Grid>
+
+                    <!-- os botões do leitor da TV, pela mesma ordem -->
+                    <Grid Margin="20,10,20,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Style="{StaticResource IconButton}" Content="&#xE7A7;" Click="Back_Click" ToolTip="Recuar 10 s (←)"/>
+                            <Button x:Name="BigPlay" Style="{StaticResource PlayButton}" Content="&#xE769;" Margin="8,0" Click="Toggle_Click" ToolTip="Pausa / continuar (Espaço)"/>
+                            <Button Style="{StaticResource IconButton}" Content="&#xE7A6;" Click="Fwd_Click" ToolTip="Avançar 10 s (→)"/>
+                            <Button Style="{StaticResource IconButton}" Content="&#xE71A;" Margin="14,0,0,0" Click="Stop_Click" ToolTip="Parar: volta ao início e fica em pausa"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,18,0">
+                            <Button x:Name="BigMute" Style="{StaticResource IconButton}" Content="&#xE767;" Click="Mute_Click" ToolTip="Som da TV: sem som / repor"/>
+                            <Slider x:Name="VolSlider" Style="{StaticResource Timeline}" Width="120" Maximum="100" Margin="4,0,0,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="VolText" FontSize="12" Foreground="{StaticResource MutedBrush}" Width="26" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="SubsButton" Style="{StaticResource IconButton}" Content="&#xE7F0;" Click="Subs_Click" ToolTip="Legendas"/>
+                            <Button x:Name="AudioButton" Style="{StaticResource IconButton}" Click="Audio_Click" ToolTip="Idioma do áudio" Width="58">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xF2B7;" FontFamily="{StaticResource IconFont}" FontSize="17" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="AudioLang" FontFamily="{StaticResource UiFont}" FontSize="10.5" FontWeight="SemiBold" Margin="3,6,0,0" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="AspectButton" Style="{StaticResource IconButton}" Content="&#xE799;" Click="Aspect_Click" ToolTip="Rácio da imagem"/>
+                        </StackPanel>
+                    </Grid>
+                    <TextBlock x:Name="BigInfo" Margin="28,12,28,18" FontSize="12" Foreground="{StaticResource MutedBrush}" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- ===== barra no fundo ===== -->
+        <Border x:Name="Bar" VerticalAlignment="Bottom" Height="76" Margin="20,0,20,10" CornerRadius="16" Padding="10,0,12,0"
+                Background="#F2131722" BorderBrush="{StaticResource LineBrush}" BorderThickness="1">
+            <Border.Effect><DropShadowEffect BlurRadius="24" ShadowDepth="4" Opacity="0.45"/></Border.Effect>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Border x:Name="BarThumb" Width="96" Height="54" CornerRadius="9" Background="#1B2030" Cursor="Hand"
+                        MouseLeftButtonUp="Expand_MouseUp" ToolTip="Abrir o leitor">
+                    <TextBlock x:Name="BarThumbIcon" Text="&#xE7F4;" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="#00C2FF"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <Grid Grid.Column="1" Margin="14,0,16,0" VerticalAlignment="Center">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <StackPanel Background="Transparent" Cursor="Hand" MouseLeftButtonUp="Expand_MouseUp" ToolTip="Abrir o leitor">
+                        <TextBlock x:Name="BarTitle" FontSize="13.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="BarInfo" FontSize="11.5" Foreground="{StaticResource MutedBrush}" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                    <Grid Grid.Row="1" Margin="0,2,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="BarTime" FontSize="11" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" Width="52"/>
+                        <Slider x:Name="BarSlider" Grid.Column="1" Style="{StaticResource Timeline}" Maximum="1" Margin="4,0"/>
+                        <TextBlock x:Name="BarDur" Grid.Column="2" FontSize="11" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"
+                                   Width="56" TextAlignment="Right" Cursor="Hand" MouseLeftButtonUp="Dur_Click"/>
+                    </Grid>
+                </Grid>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource IconButton}" Content="&#xE7A7;" Click="Back_Click" ToolTip="Recuar 10 s"/>
+                    <Button x:Name="BarPlay" Style="{StaticResource PlayButton}" Width="44" Height="44" FontSize="17" Content="&#xE769;" Margin="6,0" Click="Toggle_Click" ToolTip="Pausa / continuar"/>
+                    <Button Style="{StaticResource IconButton}" Content="&#xE7A6;" Click="Fwd_Click" ToolTip="Avançar 10 s"/>
+                    <Button Style="{StaticResource IconButton}" Content="&#xE71A;" Margin="6,0,0,0" Click="Stop_Click" ToolTip="Parar: volta ao início e fica em pausa"/>
+                </StackPanel>
+                <Button Grid.Column="3" Style="{StaticResource IconButton}" Content="&#xE740;" FontSize="15" Margin="10,0,0,0" Click="Expand_Click"
+                        ToolTip="Abrir o leitor (legendas, áudio, rácio, volume)"/>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

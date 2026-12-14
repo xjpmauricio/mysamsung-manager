@@ -151,17 +151,6 @@ public partial class TvView : UserControl
             SyncText.Text = "Abre a app mysamsung na TV para sincronizar";
         }
 
-        // o que está a dar na TV
-        var now = open && fresh ? _lib.State?.Now : null;
-        if (now == null) { NowBar.Visibility = Visibility.Collapsed; return; }
-        NowBar.Visibility = Visibility.Visible;
-        var it = all.FirstOrDefault(x => x.Id == now.Id);
-        var fid = FolderIdOf(now.Id);
-        // vídeo de uma pasta com PIN: o título só aparece com a pasta aberta
-        NowTitle.Text = it == null ? "Um vídeo" : IsLocked(FolderById(fid)) && fid != _openFolder ? "Vídeo de uma pasta protegida" : it.Title;
-        NowInfo.Text = "A dar na TV" + (now.Loop != null ? " · ⟳ " + now.Loop : "") + (now.Paused ? " · em pausa" : "");
-        NowPauseIcon.Text = now.Paused ? "" : "";
-        NowPauseText.Text = now.Paused ? "Continuar" : "Pausa";
     }
 
     // ---------- barra de ações (as mesmas da TV) ----------
@@ -607,20 +596,20 @@ public partial class TvView : UserControl
             Toast("Playlist apagada: " + p.Name);
         });
 
-    // ---------- o que está a dar ----------
+    // ---------- o que está a dar (para o leitor do PC) ----------
 
-    private void NowPause_Click(object sender, RoutedEventArgs e)
+    /// <summary>
+    /// Título e imagem do vídeo que a TV está a dar. De uma pasta com PIN, o título só aparece com a pasta aberta aqui
+    /// (e a imagem nunca) — como os cartões.
+    /// </summary>
+    public (string Title, ImageSource? Thumb) PlayerLook(string id, string tvTitle)
     {
-        var now = _lib.State?.Now;
-        if (now == null) return;
-        _lib.Enqueue(new TvOp(0, now.Paused ? "resume" : "pause"));
-        Toast(now.Paused ? "A continuar na TV…" : "A pausar na TV…", 3);
-    }
-
-    private void NowStop_Click(object sender, RoutedEventArgs e)
-    {
-        _lib.Enqueue(new TvOp(0, "stop"));
-        Toast("A parar na TV…", 3);
+        if (_lib == null) return (tvTitle, null);
+        var fid = FolderIdOf(id);
+        bool hidden = IsLocked(FolderById(fid)) && fid != _openFolder;
+        if (hidden) return ("Vídeo de uma pasta protegida", null);
+        var it = AllItems().FirstOrDefault(x => x.Id == id);
+        return (string.IsNullOrWhiteSpace(tvTitle) ? it?.Title ?? "Um vídeo" : tvTitle, it == null ? null : ThumbOf(it));
     }
 
     // ================= janelas (como as da TV) =================

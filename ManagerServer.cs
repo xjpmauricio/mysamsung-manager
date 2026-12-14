@@ -18,6 +18,7 @@ namespace MySamsungManager;
 ///   GET  /api/progress?id=&amp;p=&amp;done=&amp;error= → progresso da receção na TV
 ///   GET  /api/tvinfo?...               → espaço da TV e da pen USB
 ///   GET  /api/log?m=                   → mensagens de diagnóstico da app da TV
+///   POST /api/player                   → estado do leitor da TV (~0,5 s com ele aberto) → comandos do PC (ver TvRemote)
 ///   POST /api/library                  → estado da app da TV: pastas da pen, vídeos, o que está a dar (ver TvLibrary)
 ///   POST /api/diskbytes?id=&amp;off=          → bocado (base64) de um filme do disco da TV, para fazer a imagem (ver DiskThumbs)
 ///   GET  /diskthumbs/{id}.jpg          → imagem de um filme do disco, feita pelo PC
@@ -30,12 +31,14 @@ public sealed partial class ManagerServer : IDisposable
     private readonly Preparer _preparer;
     private readonly TvLibrary _library;
     private readonly DiskThumbs _disk;
+    private readonly TvRemote _remote;
     private readonly CancellationTokenSource _cts = new();
     private TcpListener? _listener;
     private long _lastTvTicks;
 
-    public ManagerServer(LinkStore store, Preparer preparer, TvLibrary library, DiskThumbs disk)
+    public ManagerServer(LinkStore store, Preparer preparer, TvLibrary library, DiskThumbs disk, TvRemote remote)
     {
+        _remote = remote;
         _disk = disk;
         _store = store;
         _preparer = preparer;
@@ -55,6 +58,12 @@ public sealed partial class ManagerServer : IDisposable
     /// <summary>Pede à app da TV que abra este vídeo (entregue no próximo pedido da lista, ~3 s).</summary>
     public void RequestPlay(string id) =>
         _playBox = new StrongBox<(string, long, DateTime)>((id, DateTime.UtcNow.Ticks, DateTime.UtcNow));
+
+    private object? PlayRequest()
+    {
+        var pr = _playBox?.Value;
+        return pr == null ? null : new { id = pr.Value.Id, seq = pr.Value.Seq, ageSec = (DateTime.UtcNow - pr.Value.Utc).TotalSeconds };
+    }
 
     public void Start(int port = DefaultPort)
     {
@@ -93,14 +102,22 @@ public sealed partial class ManagerServer : IDisposable
 
                 if (method == "GET" && path == "/api/links")
                 {
-                    var pr = _playBox?.Value;
-                    object? play = pr == null ? null : new { id = pr.Value.Id, seq = pr.Value.Seq, ageSec = (DateTime.UtcNow - pr.Value.Utc).TotalSeconds };
+                    var play = PlayRequest();
                     // + mudanças às pastas pedidas no PC (ops) e a revisão das pastas que o PC conhece
                     var (ops, lib) = _library.ForTv();
                     // + imagens dos filmes do disco: bocados que o PC quer ler e imagens prontas ({id: versão})
                     var diskThumbs = _library.View().Items.Where(i => i.Disk && DiskThumbs.Has(i.Id))
                         .ToDictionary(i => i.Id, i => File.GetLastWriteTimeUtc(DiskThumbs.FileFor(i.Id)).Ticks.ToString());
                     var body = JsonSerializer.Serialize(new { version = _store.Version, links = _store.All, play, ops, lib, reads = _disk.Reads(), diskThumbs }, LinkStore.JsonOptions);
+                    await SendAsync(s, 200, "application/json; charset=utf-8", body);
+                    return;
+                }
+
+                if (method == "POST" && path == "/api/player")
+                {
+                    var cmds = _remote.Receive(reqBody);
+                    // + o pedido de "play" (outro vídeo escolhido no PC abre logo, sem esperar pela lista)
+                    var body = JsonSerializer.Serialize(new { cmds, play = PlayRequest() });
                     await SendAsync(s, 200, "application/json; charset=utf-8", body);
                     return;
                 }
