@@ -19,6 +19,7 @@ public partial class MainWindow : Window
 
     private readonly AppSettings _settings = AppSettings.Load();
     private readonly LinkStore _store = new();
+    private readonly TvLibrary _library = new();
     private readonly ManagerServer _server;
     private readonly Preparer _preparer;
     private readonly ObservableCollection<LinkItem> _items = [];
@@ -30,10 +31,15 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _store.Load();
+        _library.Load();
         _preparer = new Preparer(_store);
-        _server = new ManagerServer(_store, _preparer);
+        _server = new ManagerServer(_store, _preparer, _library);
         Tiles.ItemsSource = _items;
         _store.Changed += () => Dispatcher.BeginInvoke(RefreshTiles);
+        // separador "Como na TV": redesenha quando a TV manda o estado ou se muda algo aqui
+        TvTab.Init(_library, _store, _server, (t, s) => ShowToast(t, s), () => TvAppOpen, OpenTvAppAsync);
+        _library.Changed += () => Dispatcher.BeginInvoke(TvTab.Refresh);
+        _store.Changed += () => Dispatcher.BeginInvoke(TvTab.Refresh);
         PickList.ItemsSource = _picked; // pode vir da thread do servidor (a TV apagou)
 
         try
@@ -52,7 +58,7 @@ public partial class MainWindow : Window
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); Toast.Visibility = Visibility.Collapsed; };
-        _statusTimer = new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Normal, (_, _) => UpdateTvStatus(), Dispatcher);
+        _statusTimer = new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Normal, (_, _) => { UpdateTvStatus(); TvTab.Tick(); }, Dispatcher);
 
         SourceInitialized += (_, _) =>
         {
@@ -61,8 +67,11 @@ public partial class MainWindow : Window
             Native.DwmSetWindowAttribute(hwnd, 20, ref dark, 4);
             Native.DwmSetWindowAttribute(hwnd, 33, ref round, 4);
         };
+        // janela minimizada / noutra app: uma pasta com PIN aberta volta a ficar trancada
+        Deactivated += (_, _) => TvTab.LockFolder();
         StateChanged += (_, _) =>
         {
+            if (WindowState == WindowState.Minimized) TvTab.LockFolder();
             Root.Margin = WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0);
             MaxButton.Content = WindowState == WindowState.Maximized ? "" : "";
         };
@@ -77,6 +86,18 @@ public partial class MainWindow : Window
             await FindTvAsync();
         };
         Closed += (_, _) => { _server.Dispose(); _preparer.Dispose(); };
+    }
+
+    // ================= separadores =================
+
+    private void View_Changed(object sender, RoutedEventArgs e)
+    {
+        if (SendView == null || TvTab == null) return; // ainda a construir a janela
+        bool tv = ViewTv.IsChecked == true;
+        SendView.Visibility = tv ? Visibility.Collapsed : Visibility.Visible;
+        TvTab.Visibility = tv ? Visibility.Visible : Visibility.Collapsed;
+        if (tv) { TvTab.Refresh(); TvTab.Focus(); }
+        else TvTab.LockFolder(); // sair do separador tranca a pasta com PIN
     }
 
     // ================= TV =================
@@ -413,7 +434,7 @@ public partial class MainWindow : Window
     /// <summary>Sincroniza os tiles com a lista sem os recriar (o progresso muda várias vezes por segundo).</summary>
     private void RefreshTiles()
     {
-        var all = _store.All;
+        var all = _store.All.Where(l => !l.HiddenOnPc).ToList();
         var ids = all.Select(l => l.Id).ToHashSet();
         for (int i = _items.Count - 1; i >= 0; i--) if (!ids.Contains(_items[i].Link.Id)) _items.RemoveAt(i);
         for (int i = 0; i < all.Count; i++)
@@ -423,6 +444,7 @@ public partial class MainWindow : Window
             else if (!ReferenceEquals(existing.Link, all[i])) existing.Update(all[i]);
         }
         CountText.Text = _items.Count.ToString();
+        ClearListButton.Visibility = _items.Any(x => x.Link.Status is LinkStatus.OnTv or LinkStatus.Failed) ? Visibility.Visible : Visibility.Collapsed;
         EmptyState.Visibility = _items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -456,11 +478,15 @@ public partial class MainWindow : Window
     // ---------- apagar (com confirmação) ----------
 
     private LinkItem? _pendingDelete;
+    private Action? _confirmAction;
 
     private void Delete_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is not LinkItem item) return;
         _pendingDelete = item;
+        _confirmAction = null;
+        ConfirmHead.Text = "Apagar este vídeo?";
+        ConfirmYesText.Text = "Apagar";
         ConfirmTitle.Text = item.Title;
         ConfirmDetail.Text = item.Link.Status switch
         {
@@ -476,8 +502,36 @@ public partial class MainWindow : Window
     private void ConfirmYes_Click(object sender, RoutedEventArgs e)
     {
         var item = _pendingDelete;
+        var action = _confirmAction;
         CloseConfirm();
+        if (action != null) { action(); return; }
         if (item != null && _store.Remove(item.Link.Id)) ShowToast($"Apagado: {item.Title}");
+    }
+
+    /// <summary>
+    /// Limpar a lista "Vídeos enviados": os que já estão na TV saem só desta lista (apagar da lista apagaria da pen —
+    /// aqui não: continuam na TV e no separador "Como na TV"); os que falharam saem. Os que estão a caminho ficam.
+    /// </summary>
+    private void ClearList_Click(object sender, RoutedEventArgs e)
+    {
+        var onTv = _items.Where(x => x.Link.Status == LinkStatus.OnTv).Select(x => x.Link.Id).ToList();
+        var failed = _items.Where(x => x.Link.Status == LinkStatus.Failed).Select(x => x.Link.Id).ToList();
+        if (onTv.Count + failed.Count == 0) return;
+        _pendingDelete = null;
+        _confirmAction = () =>
+        {
+            foreach (var id in onTv) _store.Modify(id, l => l with { HiddenOnPc = true });
+            foreach (var id in failed) _store.Remove(id);
+            ShowToast("Lista limpa. Os vídeos continuam na TV (vê-os em Como na TV).");
+        };
+        ConfirmHead.Text = "Limpar a lista?";
+        ConfirmYesText.Text = "Limpar";
+        ConfirmTitle.Text = (onTv.Count + failed.Count) == 1 ? "1 vídeo sai desta lista." : $"{onTv.Count + failed.Count} vídeos saem desta lista.";
+        ConfirmDetail.Text = (onTv.Count > 0 ? $"Os {onTv.Count} que já estão na TV não são apagados: continuam no USB da TV e no separador Como na TV. " : "") +
+                             (failed.Count > 0 ? $"{failed.Count} que falharam são retirados. " : "") +
+                             "Os que ainda estão a ser preparados ou enviados ficam.";
+        ConfirmOverlay.Visibility = Visibility.Visible;
+        ConfirmNo.Focus();
     }
 
     private void ConfirmNo_Click(object sender, RoutedEventArgs e) => CloseConfirm();
@@ -487,6 +541,7 @@ public partial class MainWindow : Window
     private void CloseConfirm()
     {
         _pendingDelete = null;
+        _confirmAction = null;
         ConfirmOverlay.Visibility = Visibility.Collapsed;
         LinkBox.Focus();
     }

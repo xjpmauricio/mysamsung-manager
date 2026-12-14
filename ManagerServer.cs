@@ -18,6 +18,7 @@ namespace MySamsungManager;
 ///   GET  /api/progress?id=&amp;p=&amp;done=&amp;error= → progresso da receção na TV
 ///   GET  /api/tvinfo?...               → espaço da TV e da pen USB
 ///   GET  /api/log?m=                   → mensagens de diagnóstico da app da TV
+///   POST /api/library                  → estado da app da TV: pastas da pen, vídeos, o que está a dar (ver TvLibrary)
 /// </summary>
 public sealed partial class ManagerServer : IDisposable
 {
@@ -25,14 +26,16 @@ public sealed partial class ManagerServer : IDisposable
 
     private readonly LinkStore _store;
     private readonly Preparer _preparer;
+    private readonly TvLibrary _library;
     private readonly CancellationTokenSource _cts = new();
     private TcpListener? _listener;
     private long _lastTvTicks;
 
-    public ManagerServer(LinkStore store, Preparer preparer)
+    public ManagerServer(LinkStore store, Preparer preparer, TvLibrary library)
     {
         _store = store;
         _preparer = preparer;
+        _library = library;
     }
 
     public int Port { get; private set; }
@@ -77,7 +80,7 @@ public sealed partial class ManagerServer : IDisposable
                 var s = client.GetStream();
                 var req = await ReadRequestAsync(s, ct);
                 if (req == null) return;
-                var (method, path, query, headers) = req.Value;
+                var (method, path, query, headers, reqBody) = req.Value;
                 if (client.Client.RemoteEndPoint is IPEndPoint ep && !IPAddress.IsLoopback(ep.Address))
                     Interlocked.Exchange(ref _lastTvTicks, DateTime.UtcNow.Ticks);
                 var q = System.Web.HttpUtility.ParseQueryString(query);
@@ -88,8 +91,17 @@ public sealed partial class ManagerServer : IDisposable
                 {
                     var pr = _playBox?.Value;
                     object? play = pr == null ? null : new { id = pr.Value.Id, seq = pr.Value.Seq, ageSec = (DateTime.UtcNow - pr.Value.Utc).TotalSeconds };
-                    var body = JsonSerializer.Serialize(new { version = _store.Version, links = _store.All, play }, LinkStore.JsonOptions);
+                    // + mudanças às pastas pedidas no PC (ops) e a revisão das pastas que o PC conhece
+                    var (ops, lib) = _library.ForTv();
+                    var body = JsonSerializer.Serialize(new { version = _store.Version, links = _store.All, play, ops, lib }, LinkStore.JsonOptions);
                     await SendAsync(s, 200, "application/json; charset=utf-8", body);
+                    return;
+                }
+
+                if (method == "POST" && path == "/api/library")
+                {
+                    _library.Receive(reqBody);
+                    await SendAsync(s, 200, "application/json", "{\"ok\":true}");
                     return;
                 }
 
@@ -236,7 +248,7 @@ public sealed partial class ManagerServer : IDisposable
         await s.WriteAsync(bytes);
     }
 
-    private static async Task<(string Method, string Path, string Query, Dictionary<string, string> Headers)?> ReadRequestAsync(NetworkStream s, CancellationToken ct)
+    private static async Task<(string Method, string Path, string Query, Dictionary<string, string> Headers, string Body)?> ReadRequestAsync(NetworkStream s, CancellationToken ct)
     {
         using var t = CancellationTokenSource.CreateLinkedTokenSource(ct);
         t.CancelAfter(TimeSpan.FromSeconds(10));
@@ -259,9 +271,24 @@ public sealed partial class ManagerServer : IDisposable
                 int i = l.IndexOf(':');
                 if (i > 0) headers[l[..i].Trim()] = l[(i + 1)..].Trim();
             }
+            // corpo (POST /api/library): o que já veio com o cabeçalho + o resto, até Content-Length (máx. 8 MB)
+            var body = "";
+            if (int.TryParse(headers.GetValueOrDefault("content-length"), out var len) && len > 0 && len <= 8 << 20)
+            {
+                var data = new byte[len];
+                int have = Math.Min(len, total - (end + 4));
+                Array.Copy(buf, end + 4, data, 0, have);
+                while (have < len)
+                {
+                    int m = await s.ReadAsync(data.AsMemory(have), t.Token);
+                    if (m == 0) break;
+                    have += m;
+                }
+                body = Encoding.UTF8.GetString(data, 0, have);
+            }
             var target = first[1];
             int q = target.IndexOf('?');
-            return (first[0].ToUpperInvariant(), q < 0 ? target : target[..q], q < 0 ? "" : target[q..], headers);
+            return (first[0].ToUpperInvariant(), q < 0 ? target : target[..q], q < 0 ? "" : target[q..], headers, body);
         }
         return null;
     }

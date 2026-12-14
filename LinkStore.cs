@@ -55,7 +55,9 @@ public sealed record VideoLink(
     int Width = 0,
     int Height = 0,
     /// <summary>Vídeos com mais de 2 GB: as partes (a TV não grava ficheiros maiores); o leitor junta-as.</summary>
-    IReadOnlyList<PartInfo>? Parts = null)
+    IReadOnlyList<PartInfo>? Parts = null,
+    /// <summary>Tirado da lista "Vídeos enviados" do PC (Limpar lista) — continua na TV e no separador "Como na TV".</summary>
+    bool HiddenOnPc = false)
 {
     /// <summary>Vídeo escolhido no PC (caminho de um ficheiro) em vez de um link.</summary>
     [System.Text.Json.Serialization.JsonIgnore]

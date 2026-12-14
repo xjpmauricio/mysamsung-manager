@@ -89,7 +89,7 @@ public sealed class LinkItem : INotifyPropertyChanged
         }
     }
 
-    private static ImageSource? LoadThumb(string? thumb)
+    internal static ImageSource? LoadThumb(string? thumb)
     {
         if (string.IsNullOrEmpty(thumb)) return null;
         try

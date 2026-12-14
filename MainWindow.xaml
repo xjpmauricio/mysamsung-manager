@@ -163,6 +163,24 @@
                 <TextBlock Text="mysamsung" Margin="10,0,0,0" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
                 <TextBlock Text="Gestor" Margin="8,0,0,0" FontSize="12.5" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"/>
             </StackPanel>
+            <!-- separadores: Enviar · Como na TV (o ecrã da app da TV, com pastas, PIN e playlists) -->
+            <Border HorizontalAlignment="Center" VerticalAlignment="Center" CornerRadius="10" Padding="3" Background="{StaticResource Surface2Brush}"
+                    BorderBrush="{StaticResource LineBrush}" BorderThickness="1" WindowChrome.IsHitTestVisibleInChrome="True">
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton x:Name="ViewSend" Style="{StaticResource Segment}" GroupName="MainView" IsChecked="True" Checked="View_Changed" MinWidth="110" Height="30">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE724;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center"/>
+                            <TextBlock Text="Enviar" Margin="7,0,0,0" FontSize="12.5" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="ViewTv" Style="{StaticResource Segment}" GroupName="MainView" Checked="View_Changed" MinWidth="130" Height="30" Margin="3,0,0,0">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE7F4;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center"/>
+                            <TextBlock Text="Como na TV" Margin="7,0,0,0" FontSize="12.5" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </RadioButton>
+                </StackPanel>
+            </Border>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <Border CornerRadius="11" Padding="12,6" Margin="0,0,12,0" VerticalAlignment="Center" Background="{StaticResource Surface2Brush}"
                         BorderBrush="{StaticResource LineBrush}" BorderThickness="1" ToolTip="Estado da app na TV">
@@ -177,7 +195,10 @@
             </StackPanel>
         </Grid>
 
-        <Grid Grid.Row="1" Margin="32,8,20,0">
+        <!-- separador "Como na TV" -->
+        <local:TvView x:Name="TvTab" Grid.Row="1" Margin="24,10,24,78" Visibility="Collapsed"/>
+
+        <Grid x:Name="SendView" Grid.Row="1" Margin="32,8,20,0">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
@@ -340,6 +361,15 @@
                     <Border CornerRadius="9" Padding="9,2" Margin="10,0,0,0" Background="{StaticResource Surface2Brush}" VerticalAlignment="Center">
                         <TextBlock x:Name="CountText" Text="0" FontSize="12" FontWeight="SemiBold"/>
                     </Border>
+                    <!-- limpar a lista: os vídeos que já estão na TV saem só daqui (não são apagados da TV) -->
+                    <Button x:Name="ClearListButton" Style="{StaticResource GhostButton}" Height="30" Padding="12,0" Margin="14,0,0,0"
+                            Click="ClearList_Click" Visibility="Collapsed"
+                            ToolTip="Tira da lista os vídeos que já estão na TV (continuam na TV) e os que falharam">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE894;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center"/>
+                            <TextBlock Text="Limpar lista" Margin="7,0,0,0" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
                 <TextBlock Text="▶ ou Ver na TV abre o vídeo na TV (e a app, se estiver fechada)"
                            HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="11.5" Foreground="{StaticResource MutedBrush}"/>
@@ -407,7 +437,7 @@
                         <TextBlock Text="&#xE74D;" FontFamily="{StaticResource IconFont}" FontSize="22" Foreground="#FF8A8A"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Grid>
-                    <TextBlock Text="Apagar este vídeo?" FontSize="20" FontWeight="SemiBold" Margin="0,18,0,0"/>
+                    <TextBlock x:Name="ConfirmHead" Text="Apagar este vídeo?" FontSize="20" FontWeight="SemiBold" Margin="0,18,0,0"/>
                     <TextBlock x:Name="ConfirmTitle" FontSize="13.5" Margin="0,8,0,0" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="40"/>
                     <TextBlock x:Name="ConfirmDetail" FontSize="12.5" Foreground="{StaticResource MutedBrush}" Margin="0,8,0,0" TextWrapping="Wrap"/>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,24,0,0">
@@ -418,7 +448,7 @@
                                 Click="ConfirmYes_Click">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE74D;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center"/>
-                                <TextBlock Text="Apagar" Margin="8,0,0,0" FontSize="14"/>
+                                <TextBlock x:Name="ConfirmYesText" Text="Apagar" Margin="8,0,0,0" FontSize="14"/>
                             </StackPanel>
                         </Button>
                     </StackPanel>

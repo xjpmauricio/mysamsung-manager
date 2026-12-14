@@ -21,6 +21,13 @@ App do PC (WPF / .NET 8) que gere a app [mysamsung](https://github.com/xjpmauric
   - `GET /files/{id}.mp4` (ou `.mkv`) — o vídeo preparado (suporta Range); `GET /files/{id}.s{N}.srt` — legendas UTF-8
   - `GET /thumbs/{id}.jpg` — imagem do tile
   - `GET /api/progress`, `/api/tvinfo`, `/api/log` — progresso da receção, espaço da pen, diagnóstico
+- Separador **Como na TV** (barra de título): o ecrã da app da TV para o rato — pastas com PIN (pedido sempre que se
+  entra; a pasta volta a trancar ao mudar de separador ou minimizar), playlists, seleção / selecionar todos, mover,
+  remover da pasta, espaço e duração de cada pasta, e uma barra com o que está a dar na TV (pausa / continuar / parar).
+  As mudanças vão para a TV como "ops" (`TvLibrary.cs`) e ficam na pen; com a app da TV fechada ficam à espera.
+  - `POST /api/library` — estado que a TV manda (pastas, playlists, vídeos, o que está a dar); `ops` e `lib` no `/api/links`
+- **Limpar lista** em *Vídeos enviados*: os que já estão na TV saem só desta lista (continuam na TV e em *Como na TV*);
+  os que falharam saem; os que estão a caminho ficam.
 - Abre a app na TV pela API remota da Samsung (da 1.ª vez a TV pede "Permitir").
 ## Compilar
 
