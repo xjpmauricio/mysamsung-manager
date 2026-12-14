@@ -1,4 +1,4 @@
-<UserControl x:Class="MySamsungManager.RemotePlayer"
+﻿<UserControl x:Class="MySamsungManager.RemotePlayer"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              Visibility="Collapsed">
@@ -79,7 +79,7 @@
                             <Button Style="{StaticResource IconButton}" Content="&#xE7A7;" Click="Back_Click" ToolTip="Recuar 10 s (←)"/>
                             <Button x:Name="BigPlay" Style="{StaticResource PlayButton}" Content="&#xE769;" Margin="8,0" Click="Toggle_Click" ToolTip="Pausa / continuar (Espaço)"/>
                             <Button Style="{StaticResource IconButton}" Content="&#xE7A6;" Click="Fwd_Click" ToolTip="Avançar 10 s (→)"/>
-                            <Button Style="{StaticResource IconButton}" Content="&#xE71A;" Margin="14,0,0,0" Click="Stop_Click" ToolTip="Parar: volta ao início e fica em pausa"/>
+                            <Button Style="{StaticResource IconButton}" Content="&#xE71A;" Margin="14,0,0,0" Click="Stop_Click" ToolTip="Parar: fecha o filme na TV e volta à grelha"/>
                         </StackPanel>
                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,18,0">
                             <Button x:Name="BigMute" Style="{StaticResource IconButton}" Content="&#xE767;" Click="Mute_Click" ToolTip="Som da TV: sem som / repor"/>
@@ -143,7 +143,7 @@
                     <Button Style="{StaticResource IconButton}" Content="&#xE7A7;" Click="Back_Click" ToolTip="Recuar 10 s"/>
                     <Button x:Name="BarPlay" Style="{StaticResource PlayButton}" Width="44" Height="44" FontSize="17" Content="&#xE769;" Margin="6,0" Click="Toggle_Click" ToolTip="Pausa / continuar"/>
                     <Button Style="{StaticResource IconButton}" Content="&#xE7A6;" Click="Fwd_Click" ToolTip="Avançar 10 s"/>
-                    <Button Style="{StaticResource IconButton}" Content="&#xE71A;" Margin="6,0,0,0" Click="Stop_Click" ToolTip="Parar: volta ao início e fica em pausa"/>
+                    <Button Style="{StaticResource IconButton}" Content="&#xE71A;" Margin="6,0,0,0" Click="Stop_Click" ToolTip="Parar: fecha o filme na TV e volta à grelha"/>
                 </StackPanel>
                 <Button Grid.Column="3" Style="{StaticResource IconButton}" Content="&#xE740;" FontSize="15" Margin="10,0,0,0" Click="Expand_Click"
                         ToolTip="Abrir o leitor (legendas, áudio, rácio, volume)"/>

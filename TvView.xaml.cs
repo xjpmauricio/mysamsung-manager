@@ -18,6 +18,7 @@ public partial class TvView : UserControl
 {
     private TvLibrary _lib = null!;
     private LinkStore _store = null!;
+    private SubtitleUploads _subs = null!;
     private ManagerServer _server = null!;
     private Action<string, int> _toast = (_, _) => { };
     private Func<bool> _tvOpen = () => false;
@@ -32,9 +33,11 @@ public partial class TvView : UserControl
 
     public TvView() => InitializeComponent();
 
-    public void Init(TvLibrary lib, LinkStore store, ManagerServer server, Action<string, int> toast, Func<bool> tvOpen, Func<Task> openTvApp)
+    public void Init(TvLibrary lib, LinkStore store, ManagerServer server, SubtitleUploads subs, Action<string, int> toast, Func<bool> tvOpen, Func<Task> openTvApp)
     {
-        _lib = lib; _store = store; _server = server; _toast = toast; _tvOpen = tvOpen; _openTvApp = openTvApp;
+        _lib = lib; _store = store; _server = server; _subs = subs; _toast = toast; _tvOpen = tvOpen; _openTvApp = openTvApp;
+        _subs.Changed += u => Dispatcher.BeginInvoke(() => OnSubsChanged(u));
+        foreach (var (code, name) in SubsLangs) SubsLang.Items.Add(new ComboBoxItem { Content = name, Tag = code });
         BuildKeypad();
         Refresh();
     }
@@ -42,7 +45,7 @@ public partial class TvView : UserControl
     // ================= dados =================
 
     /// <summary>Um vídeo como a TV o mostra (o estado vem da TV; vídeos que a TV ainda não conhece vêm da lista do PC).</summary>
-    private sealed record Item(string Id, string Title, string Source, long Size, int Dur, string State, string Cls, bool Ok, bool Disk, string? ThumbData);
+    private sealed record Item(string Id, string Title, string Source, long Size, int Dur, string State, string Cls, bool Ok, bool Disk, string? ThumbData, string? File = null, List<string>? Subs = null, List<string>? SubLangs = null, List<string>? EmbSubs = null);
 
     private List<Item> AllItems()
     {
@@ -54,7 +57,8 @@ public partial class TvView : UserControl
             links.TryGetValue(t.Id, out var l);
             list.Add(new Item(t.Id, t.Title, t.Source, t.Size, t.Dur > 0 ? t.Dur : (int)(l?.DurationSec ?? 0), t.State, t.Cls, t.Ok, t.Disk,
                                // filme do disco: a imagem que o PC fez (DiskThumbs)
-                               t.Disk ? (DiskThumbs.Has(t.Id) ? DiskThumbs.FileFor(t.Id) : null) : l?.Thumbnail));
+                               t.Disk ? (DiskThumbs.Has(t.Id) ? DiskThumbs.FileFor(t.Id) : null) : l?.Thumbnail, t.File, t.Subs,
+                               t.SubLangs ?? l?.Subs?.Select(s => s.Lang ?? "").ToList(), t.EmbSubs));
             seen.Add(t.Id);
         }
         // a TV ainda não os conhece (app fechada): como o PC os vê
@@ -132,7 +136,8 @@ public partial class TvView : UserControl
     private void UpdateSync(List<Item> all)
     {
         int pending = _lib.PendingCount;
-        bool open = _tvOpen(), fresh = DateTime.UtcNow - _lib.ReceivedUtc < TimeSpan.FromSeconds(15);
+        // a TV só manda o estado quando algo muda: com a app a consultar o PC, o último que mandou nesta sessão é o atual
+        bool open = _tvOpen(), fresh = _lib.ReceivedUtc != default;
         if (open && fresh)
         {
             SyncDot.Fill = new SolidColorBrush(Color.FromRgb(0x22, 0xC5, 0x5E));
@@ -256,14 +261,14 @@ public partial class TvView : UserControl
     }
 
     /// <summary>Botão pequeno de um cartão (selecionar, remover da pasta, apagar).</summary>
-    private Border Chip(string glyph, string tip, Action click, Brush? hoverBrush = null, bool on = false)
+    private Border Chip(string glyph, string tip, Action click, Brush? hoverBrush = null, bool on = false, SolidColorBrush? tint = null)
     {
-        var normal = on ? Hex("#8000C2FF") : (Brush)FindResource("LineBrush");
+        var normal = on ? Hex("#8000C2FF") : tint != null ? new SolidColorBrush(Color.FromArgb(0x55, tint.Color.R, tint.Color.G, tint.Color.B)) : (Brush)FindResource("LineBrush");
         var b = new Border
         {
             Width = 32, Height = 32, Margin = new Thickness(6, 0, 0, 0), CornerRadius = new CornerRadius(9), Background = Hex("#1B2030"),
             BorderBrush = normal, BorderThickness = new Thickness(1.5), ToolTip = tip, Cursor = Cursors.Hand,
-            Child = Glyph(glyph, 13, on ? Hex("#00C2FF") : Hex("#8A93A6")),
+            Child = Glyph(glyph, 13, on ? Hex("#00C2FF") : tint != null ? new SolidColorBrush(Color.FromArgb(0xCC, tint.Color.R, tint.Color.G, tint.Color.B)) : Hex("#8A93A6")),
         };
         Hover(b, normal, hoverBrush ?? Hex("#7C5CFF"));
         b.MouseLeftButtonUp += (_, e) => { e.Handled = true; click(); };
@@ -314,6 +319,14 @@ public partial class TvView : UserControl
                 CornerRadius = new CornerRadius(7), Background = Hex("#D10B0D12"),
                 Child = new TextBlock { Text = LinkItem.FormatSize(v.Size), FontSize = 11, FontWeight = FontWeights.SemiBold },
             });
+        if (SubsLabel(v) is { } cc)
+            th.Children.Add(new Border
+            {
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(8), Padding = new Thickness(7, 1, 7, 2),
+                CornerRadius = new CornerRadius(6), Background = Hex("#D10B0D12"), BorderBrush = Hex("#8C00C2FF"), BorderThickness = new Thickness(1.2),
+                ToolTip = "Tem legendas" + (v.Subs is { Count: > 0 } s ? ": " + string.Join(", ", s) : ""),
+                Child = new TextBlock { Text = cc, FontSize = 10.5, FontWeight = FontWeights.Bold, Foreground = Hex("#7FE0FF") },
+            });
         if (v.Ok)
             th.Children.Add(new Border
             {
@@ -330,11 +343,38 @@ public partial class TvView : UserControl
         body.Children.Add(th);
         var stateBrush = v.Cls == "ok" ? Hex("#22C55E") : v.Cls == "err" ? Hex("#FF8A8A") : Hex("#9AA3B8");
         var acts = new List<UIElement> { Chip(on ? "" : "", on ? "Tirar da seleção" : "Selecionar", () => ToggleSel(v.Id), Hex("#00C2FF"), on) };
+        if (v.Disk && !string.IsNullOrEmpty(v.File))
+            acts.Add(Chip("", "Copiar o nome do ficheiro (para procurar legendas)", () => CopyFileName(v)));
+        if (v.Disk)
+        {
+            // já tem .srt ao lado: o ícone fica num verde discreto; com legendas embutidas não se enviam .srt
+            bool has = v.Subs is { Count: > 0 };
+            if (v.EmbSubs is { Count: > 0 })
+                acts.Add(Chip("\uE7F0", "Tem legendas embutidas no ficheiro (" + EmbText(v) + ")\nNão é preciso enviar .srt", () =>
+                    Toast("«" + v.Title + "» já tem legendas embutidas (" + EmbText(v) + "): não é possível enviar .srt para este filme.", 6),
+                    Hex("#22C55E"), tint: Hex("#22C55E")));
+            else acts.Add(Chip("", has ? "Tem legendas: " + string.Join(", ", v.Subs!) + "\nClicar: enviar outras (.srt) do PC" : "Enviar legendas (.srt) do PC",
+                          () => OpenSubs(v), tint: has ? Hex("#22C55E") : null));
+        }
         if (_openFolder != null) acts.Add(Chip("", "Remover da pasta (volta para o início)", () => RemoveFromFolder(v), Hex("#FACC15")));
         acts.Add(Chip("", "Apagar", () => AskDeleteVideo(v), Hex("#EF4444")));
-        body.Children.Add(Info(v.Title, v.Source, v.State, stateBrush, v.Ok ? "Clicar: ver na TV" : "", [.. acts]));
+        body.Children.Add(Info(v.Title, v.Source, v.State, stateBrush, "", [.. acts]));
         card.MouseLeftButtonUp += (_, _) => _ = PlayOnTv(v);
         return card;
+    }
+
+    private static string EmbText(Item v)
+    {
+        var ls = (v.EmbSubs ?? []).Select(c => c.Length > 0 ? Languages.Name(c) : "língua desconhecida").Distinct().ToList();
+        return ls.Count == 1 ? ls[0] : $"{ls.Count} faixas: " + string.Join(", ", ls);
+    }
+
+    /// <summary>"CC PT · EN" (as línguas das legendas que o vídeo tem), ou null sem legendas.</summary>
+    private static string? SubsLabel(Item v)
+    {
+        if (v.SubLangs is not { Count: > 0 } ls) return null;
+        var named = ls.Where(c => c.Length > 0).Select(c => c[..Math.Min(2, c.Length)].ToUpperInvariant()).Distinct().ToList();
+        return named.Count == 0 ? "CC" : "CC " + string.Join(" · ", named.Take(3)) + (named.Count > 3 ? $" +{named.Count - 3}" : "");
     }
 
     private ImageSource? ThumbOf(Item v)
@@ -616,14 +656,14 @@ public partial class TvView : UserControl
 
     private void ShowCard(Border card)
     {
-        foreach (var c in new[] { PinCard, MenuCard, NameCard, ConfirmCard }) c.Visibility = c == card ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var c in new[] { PinCard, MenuCard, NameCard, ConfirmCard, SubsCard }) c.Visibility = c == card ? Visibility.Visible : Visibility.Collapsed;
         Overlay.Visibility = Visibility.Visible;
     }
 
     private void CloseOverlay()
     {
         Overlay.Visibility = Visibility.Collapsed;
-        _pin = null; _menuItems = null; _nameOk = null; _confirm = null;
+        _pin = null; _menuItems = null; _nameOk = null; _confirm = null; _subsFor = null; _subsToken = null;
     }
 
     private void Overlay_MouseDown(object sender, MouseButtonEventArgs e)
@@ -844,6 +884,154 @@ public partial class TvView : UserControl
     }
 
     private void NameCancel_Click(object sender, RoutedEventArgs e) => CloseOverlay();
+
+    // ---------- legendas de um filme do disco: copiar o nome do ficheiro e enviar um .srt ----------
+
+    /// <summary>Línguas do nome do .srt na TV ("Filme.pt.srt"); a TV conhece todas (LANGS em app.js).</summary>
+    private static readonly (string? Code, string Name)[] SubsLangs =
+    [
+        (null, "Sem língua no nome"), ("pt", "Português"), ("en", "Inglês"), ("es", "Espanhol"), ("fr", "Francês"),
+        ("de", "Alemão"), ("it", "Italiano"), ("nl", "Neerlandês"), ("pl", "Polaco"), ("ro", "Romeno"), ("tr", "Turco"),
+        ("sv", "Sueco"), ("da", "Dinamarquês"), ("no", "Norueguês"), ("fi", "Finlandês"), ("cs", "Checo"), ("hu", "Húngaro"),
+        ("el", "Grego"), ("ru", "Russo"), ("uk", "Ucraniano"), ("ar", "Árabe"), ("he", "Hebraico"), ("zh", "Chinês"),
+        ("ja", "Japonês"), ("ko", "Coreano"),
+    ];
+
+    /// <summary>Nome do ficheiro do filme, sem a extensão (é por ele que se procuram legendas na internet).</summary>
+    private void CopyFileName(Item v)
+    {
+        var name = System.IO.Path.GetFileNameWithoutExtension(v.File ?? "");
+        if (name.Length == 0) return;
+        for (int i = 0; ; i++)
+        {
+            try { Clipboard.SetText(name); break; }
+            catch (System.Runtime.InteropServices.COMException) when (i < 4) { Thread.Sleep(60); } // a área de transferência estava ocupada
+            catch { Toast("Não consegui copiar (a área de transferência está ocupada). Tenta outra vez."); return; }
+        }
+        Toast("Copiado: " + name, 5);
+    }
+
+    private Item? _subsFor;
+    private string? _subsToken;
+    private SubtitleUploads.Prepared? _subsPrep;
+
+    private bool SubsBusy() => _subsToken != null && _subs.Get(_subsToken)?.Stage is SubtitleUploads.Stage.Waiting or SubtitleUploads.Stage.Sending or SubtitleUploads.Stage.Saving;
+
+    private void OpenSubs(Item v)
+    {
+        if (v.EmbSubs is { Count: > 0 }) return; // legendas embutidas: não se enviam .srt
+        _subsFor = v; _subsToken = null; _subsPrep = null;
+        SubsMovie.Text = v.File ?? v.Title;
+        SubsPath.Text = "";
+        SubsLang.SelectedIndex = 0;
+        SubsInfo.Text = "Escolhe no PC o ficheiro .srt deste filme.";
+        SubsBar.Value = 0;
+        SubsStatus.Text = "";
+        SubsSend.IsEnabled = false;
+        SubsSendText.Text = "Enviar para a TV";
+        SubsSend.Background = (Brush)FindResource("AccentBrush");
+        SubsCloseText.Text = "Cancelar";
+        ShowCard(SubsCard);
+    }
+
+    private void SubsPick_Click(object sender, RoutedEventArgs e)
+    {
+        if (_subsFor == null || SubsBusy()) return;
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Legendas para " + (_subsFor.File ?? _subsFor.Title),
+            Filter = "Legendas SubRip (*.srt)|*.srt", CheckFileExists = true,
+        };
+        if (dlg.ShowDialog(Window.GetWindow(this)) != true) return;
+        SubsPath.Text = dlg.FileName;
+        _subsToken = null; _subsPrep = null;
+        SubsBar.Value = 0; SubsStatus.Text = ""; SubsCloseText.Text = "Cancelar";
+        SubsSend.IsEnabled = false;
+        try
+        {
+            var p = SubtitleUploads.Prepare(dlg.FileName);
+            if (p.Cues == 0) { SubsInfo.Text = "Este ficheiro não tem legendas SRT (não encontrei nenhuma fala)."; return; }
+            _subsPrep = p;
+            var i = Array.FindIndex(SubsLangs, x => x.Code == p.Lang);
+            SubsLang.SelectedIndex = Math.Max(0, i);
+            SubsSend.IsEnabled = true;
+            ShowSubsInfo();
+        }
+        catch (Exception ex) { SubsInfo.Text = "Não consegui ler o ficheiro: " + ex.Message; }
+    }
+
+    private string? SubsLangCode => (SubsLang.SelectedItem as ComboBoxItem)?.Tag as string;
+
+    private void SubsLang_Changed(object sender, SelectionChangedEventArgs e) { if (_subsPrep != null) ShowSubsInfo(); }
+
+    private void ShowSubsInfo()
+    {
+        if (_subsPrep is not { } p || _subsFor == null) return;
+        var lang = SubsLangCode;
+        var detected = p.Lang == null ? "língua não detetada" : p.Lang == lang ? "língua detetada: " + Languages.Name(lang) : "detetei " + Languages.Name(p.Lang);
+        var target = SubsTarget();
+        bool exists = SubsExists();
+        SubsInfo.Text = $"{p.Cues} falas · {detected}" + (p.Encoding != "UTF-8" ? $" · {p.Encoding}, vai em UTF-8" : "") +
+                        $"\nNa TV fica ao lado do filme: «{target}»";
+        SubsInfo.Foreground = (Brush)FindResource("MutedBrush");
+        // já há um .srt com este nome na TV: avisar antes de o substituir
+        SubsStatus.Foreground = Hex("#FACC15");
+        SubsStatus.Text = exists ? $"⚠ Já existe na TV um ficheiro «{target}». Ao enviar, o que lá está é substituído por este." : "";
+        SubsSendText.Text = exists ? "Substituir na TV" : "Enviar para a TV";
+        SubsSend.Background = exists ? (Brush)FindResource("DangerGradient") : (Brush)FindResource("AccentBrush");
+    }
+
+    /// <summary>Nome do .srt na TV: o do ficheiro do filme + a língua ("Filme.pt.srt").</summary>
+    private string SubsTarget()
+    {
+        var baseName = System.IO.Path.GetFileNameWithoutExtension(_subsFor?.File ?? _subsFor?.Title ?? "");
+        var lang = SubsLangCode;
+        return baseName + (lang != null ? "." + lang : "") + ".srt";
+    }
+
+    private bool SubsExists() => _subsFor?.Subs?.Any(s => string.Equals(s, SubsTarget(), StringComparison.OrdinalIgnoreCase)) == true;
+
+    private async void SubsSend_Click(object sender, RoutedEventArgs e)
+    {
+        if (_subsFor == null || _subsPrep == null || SubsBusy()) return;
+        var lang = SubsLangCode;
+        var u = _subs.Create(_subsFor.Id, _subsFor.Title, _subsPrep, lang);
+        _subsToken = u.Token;
+        _lib.Enqueue(new TvOp(0, "subs", Id: u.Token, Name: lang, Vid: _subsFor.Id, Replace: SubsExists()));
+        SubsSend.IsEnabled = false;
+        OnSubsChanged(u);
+        await EnsureTvApp();
+    }
+
+    private void SubsClose_Click(object sender, RoutedEventArgs e)
+    {
+        bool busy = SubsBusy();
+        CloseOverlay();
+        if (busy) Toast("O envio das legendas continua: aviso quando ficarem gravadas na TV.");
+    }
+
+    private void OnSubsChanged(SubtitleUploads.Upload u)
+    {
+        bool final = u.Stage is SubtitleUploads.Stage.Done or SubtitleUploads.Stage.Failed;
+        if (u.Token != _subsToken || SubsCard.Visibility != Visibility.Visible || Overlay.Visibility != Visibility.Visible)
+        {
+            // janela fechada (ou outro filme): só o fim, num aviso
+            if (u.Stage == SubtitleUploads.Stage.Done) Toast($"Legendas gravadas na TV: {u.Message}", 6);
+            else if (u.Stage == SubtitleUploads.Stage.Failed) Toast($"As legendas de «{u.Title}» não foram gravadas: {u.Message}", 8);
+            return;
+        }
+        SubsBar.Value = u.Progress;
+        SubsStatus.Foreground = u.Stage == SubtitleUploads.Stage.Done ? Hex("#22C55E") : u.Stage == SubtitleUploads.Stage.Failed ? Hex("#FF8A8A") : Hex("#B0B7C6");
+        SubsStatus.Text = u.Stage switch
+        {
+            SubtitleUploads.Stage.Waiting => _tvOpen() ? "À espera que a TV as vá buscar…" : "A app da TV está fechada: vou abri-la (o envio começa quando ela abrir)…",
+            SubtitleUploads.Stage.Sending => $"A enviar para a TV… {u.Progress / 0.9:P0}",
+            SubtitleUploads.Stage.Saving => "A gravar no disco da TV…",
+            SubtitleUploads.Stage.Done => $"Gravadas: «{u.Message}». Já aparecem em Legendas no leitor da TV.",
+            _ => "Não foi possível: " + u.Message,
+        };
+        if (final) { SubsCloseText.Text = "Fechar"; SubsSend.IsEnabled = u.Stage == SubtitleUploads.Stage.Failed; }
+    }
 
     // ---------- confirmar ----------
 

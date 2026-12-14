@@ -11,7 +11,15 @@ public sealed record TvFolder(string Id, string Name, string? Pin);
 public sealed record TvPlaylist(string Id, string Name, string? Folder, List<string> Ids);
 
 /// <summary>Um vídeo como a TV o mostra (do PC ou da pasta Movies do disco ligado à TV).</summary>
-public sealed record TvItem(string Id, string Title, bool Disk, string Source, long Size, string State, bool Ok, string Cls, bool Thumb, int Dur, string? Ext = null);
+public sealed record TvItem(string Id, string Title, bool Disk, string Source, long Size, string State, bool Ok, string Cls, bool Thumb, int Dur, string? Ext = null,
+    /// <summary>Filme do disco: o nome do ficheiro (com a extensão), como está no disco.</summary>
+    string? File = null,
+    /// <summary>Filme do disco: os .srt que a TV lhe associou (nomes dos ficheiros).</summary>
+    List<string>? Subs = null,
+    /// <summary>Línguas das legendas que o vídeo tem na TV ("" = desconhecida); vazio = sem legendas.</summary>
+    List<string>? SubLangs = null,
+    /// <summary>Filme do disco: línguas das legendas embutidas no MKV; [] = não tem; null = a TV ainda não leu o ficheiro.</summary>
+    List<string>? EmbSubs = null);
 
 /// <summary>O que a TV está a dar: id, em pausa, e "2 de 5" quando é a reprodução em loop.</summary>
 public sealed record TvNow(string Id, bool Paused, string? Loop);
@@ -29,7 +37,8 @@ public sealed record TvState(
 /// loop · pause · resume · stop.
 /// </summary>
 public sealed record TvOp(long Seq, string Type, string? Id = null, string? Name = null, string? Pin = null,
-                          List<string>? Ids = null, string? Folder = null, string? Vid = null)
+                          List<string>? Ids = null, string? Folder = null, string? Vid = null,
+                          bool Replace = false)
 {
     public DateTime Utc { get; init; } = DateTime.UtcNow;
     [JsonIgnore] public bool IsPlayer => Type is "loop" or "pause" or "resume" or "stop" or "plplay";
@@ -125,7 +134,7 @@ public sealed class TvLibrary
         {
             var ops = _ops.Select(o => (object)new
             {
-                seq = o.Seq, type = o.Type, id = o.Id, name = o.Name, pin = o.Pin, ids = o.Ids, folder = o.Folder, vid = o.Vid,
+                seq = o.Seq, type = o.Type, id = o.Id, name = o.Name, pin = o.Pin, ids = o.Ids, folder = o.Folder, vid = o.Vid, replace = o.Replace,
                 ageSec = (DateTime.UtcNow - o.Utc).TotalSeconds,
             }).ToArray();
             // a revisão só conta se veio desta sessão (o PC reabriu → pede o estado outra vez)

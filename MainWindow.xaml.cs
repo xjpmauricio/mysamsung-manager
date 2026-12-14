@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private readonly TvLibrary _library = new();
     private readonly DiskThumbs _diskThumbs = new();
     private readonly TvRemote _remote = new();
+    private readonly SubtitleUploads _subs = new();
     private readonly ManagerServer _server;
     private readonly Preparer _preparer;
     private readonly ObservableCollection<LinkItem> _items = [];
@@ -35,11 +36,11 @@ public partial class MainWindow : Window
         _store.Load();
         _library.Load();
         _preparer = new Preparer(_store);
-        _server = new ManagerServer(_store, _preparer, _library, _diskThumbs, _remote);
+        _server = new ManagerServer(_store, _preparer, _library, _diskThumbs, _remote, _subs);
         Tiles.ItemsSource = _items;
         _store.Changed += () => Dispatcher.BeginInvoke(RefreshTiles);
         // separador "Como na TV": redesenha quando a TV manda o estado ou se muda algo aqui
-        TvTab.Init(_library, _store, _server, (t, s) => ShowToast(t, s), () => TvAppOpen, OpenTvAppAsync);
+        TvTab.Init(_library, _store, _server, _subs, (t, s) => ShowToast(t, s), () => TvAppOpen, OpenTvAppAsync);
         _library.Changed += () => Dispatcher.BeginInvoke(TvTab.Refresh);
         _library.Changed += () => Dispatcher.BeginInvoke(RefreshFolderPick);
         _store.Changed += () => Dispatcher.BeginInvoke(TvTab.Refresh);

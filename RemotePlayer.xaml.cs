@@ -128,6 +128,9 @@ public partial class RemotePlayer : UserControl
     private void OnState()
     {
         var live = _remote.Live;
+        // fechado aqui (Parar / Fechar na TV): esconde-se já, sem esperar que a TV o diga (até ~6 s)
+        if (live != null && _closedId == live.Id && DateTime.UtcNow < _closedUntil) live = null;
+        else if (live == null || live.Id != _closedId) _closedId = null;
         if (live == null)
         {
             if (_st == null && Visibility != Visibility.Visible) return;
@@ -302,19 +305,20 @@ public partial class RemotePlayer : UserControl
         Render();
     }
 
-    private void Stop_Click(object sender, RoutedEventArgs e)
-    {
-        var s = Shown();
-        if (s == null || !s.Started) return;
-        Send("stop"); // como o ■ do leitor da TV: volta ao início e fica em pausa
-        Hold(0, 5);
-        Expect(x => x with { Paused = true }, 2.5);
-    }
+    /// <summary>Parar: fecha o filme na TV (volta à grelha) e os leitores daqui (a barra e o leitor em grande).</summary>
+    private void Stop_Click(object sender, RoutedEventArgs e) => CloseOnTv();
+    private void CloseOnTv_Click(object sender, RoutedEventArgs e) => CloseOnTv();
 
-    private void CloseOnTv_Click(object sender, RoutedEventArgs e)
+    private string? _closedId;
+    private DateTime _closedUntil;
+
+    private void CloseOnTv()
     {
         Send("close");
         Collapse();
+        _closedId = _st?.Id;
+        _closedUntil = DateTime.UtcNow.AddSeconds(6);
+        OnState();
     }
 
     private void Dur_Click(object sender, MouseButtonEventArgs e)

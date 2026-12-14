@@ -22,6 +22,8 @@ namespace MySamsungManager;
 ///   POST /api/library                  → estado da app da TV: pastas da pen, vídeos, o que está a dar (ver TvLibrary)
 ///   POST /api/diskbytes?id=&amp;off=          → bocado (base64) de um filme do disco da TV, para fazer a imagem (ver DiskThumbs)
 ///   GET  /diskthumbs/{id}.jpg          → imagem de um filme do disco, feita pelo PC
+///   GET  /subs/{token}.srt             → legendas enviadas do PC para um filme do disco (ver SubtitleUploads)
+///   GET  /api/subsprogress?t=&amp;done=&amp;name=&amp;error= → a TV gravou (ou não) essas legendas
 /// </summary>
 public sealed partial class ManagerServer : IDisposable
 {
@@ -32,12 +34,14 @@ public sealed partial class ManagerServer : IDisposable
     private readonly TvLibrary _library;
     private readonly DiskThumbs _disk;
     private readonly TvRemote _remote;
+    private readonly SubtitleUploads _subs;
     private readonly CancellationTokenSource _cts = new();
     private TcpListener? _listener;
     private long _lastTvTicks;
 
-    public ManagerServer(LinkStore store, Preparer preparer, TvLibrary library, DiskThumbs disk, TvRemote remote)
+    public ManagerServer(LinkStore store, Preparer preparer, TvLibrary library, DiskThumbs disk, TvRemote remote, SubtitleUploads subs)
     {
+        _subs = subs;
         _remote = remote;
         _disk = disk;
         _store = store;
@@ -149,6 +153,20 @@ public sealed partial class ManagerServer : IDisposable
                     return;
                 }
 
+                var subs = SubsRx().Match(path);
+                if (subs.Success && method == "GET")
+                {
+                    await ServeSubsAsync(s, subs.Groups[1].Value, ct);
+                    return;
+                }
+
+                if (method == "GET" && path == "/api/subsprogress")
+                {
+                    if (q["t"] is { Length: > 0 } tok) _subs.Report(tok, q["done"] == "1", q["name"], q["error"]);
+                    await SendAsync(s, 200, "application/json", "{\"ok\":true}");
+                    return;
+                }
+
                 var del = DeleteRx().Match(path);
                 if (del.Success && (method == "DELETE" || method == "POST"))
                 {
@@ -233,6 +251,24 @@ public sealed partial class ManagerServer : IDisposable
         {
             _store.Modify(id, x => x with { TvProgress = Math.Clamp(v, 0, 1), Error = null }, persist: false);
         }
+    }
+
+    /// <summary>Legendas para a TV, aos bocados (para a barra de progresso do PC).</summary>
+    private async Task ServeSubsAsync(NetworkStream s, string token, CancellationToken ct)
+    {
+        var f = SubtitleUploads.FileFor(token);
+        if (!File.Exists(f)) { await SendAsync(s, 404, "text/plain", ""); return; }
+        var bytes = await File.ReadAllBytesAsync(f, ct);
+        var hdr = $"HTTP/1.1 200 OK\r\nContent-Type: application/x-subrip; charset=utf-8\r\nContent-Length: {bytes.Length}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+        await s.WriteAsync(Encoding.ASCII.GetBytes(hdr), ct);
+        const int chunk = 16 * 1024;
+        for (int off = 0; off < bytes.Length; off += chunk)
+        {
+            int n = Math.Min(chunk, bytes.Length - off);
+            await s.WriteAsync(bytes.AsMemory(off, n), ct);
+            _subs.Sent(token, off + n, bytes.Length);
+        }
+        if (bytes.Length == 0) _subs.Sent(token, 0, 0);
     }
 
     /// <summary>Envia o MP4 preparado; aceita "Range: bytes=N-" (o gestor de downloads da TV pode retomar).</summary>
@@ -348,4 +384,5 @@ public sealed partial class ManagerServer : IDisposable
     [GeneratedRegex(@"bytes=(\d+)-(\d*)")] private static partial Regex RangeRx();
     [GeneratedRegex(@"^/thumbs/([A-Za-z0-9]{1,32})\.jpg$")] private static partial Regex ThumbRx();
     [GeneratedRegex(@"^/diskthumbs/([A-Za-z0-9]{1,32})\.jpg$")] private static partial Regex DiskThumbRx();
+    [GeneratedRegex(@"^/subs/([A-Za-z0-9]{1,32})\.srt$")] private static partial Regex SubsRx();
 }
