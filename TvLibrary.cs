@@ -11,7 +11,7 @@ public sealed record TvFolder(string Id, string Name, string? Pin);
 public sealed record TvPlaylist(string Id, string Name, string? Folder, List<string> Ids);
 
 /// <summary>Um vídeo como a TV o mostra (do PC ou da pasta Movies do disco ligado à TV).</summary>
-public sealed record TvItem(string Id, string Title, bool Disk, string Source, long Size, string State, bool Ok, string Cls, bool Thumb, int Dur);
+public sealed record TvItem(string Id, string Title, bool Disk, string Source, long Size, string State, bool Ok, string Cls, bool Thumb, int Dur, string? Ext = null);
 
 /// <summary>O que a TV está a dar: id, em pausa, e "2 de 5" quando é a reprodução em loop.</summary>
 public sealed record TvNow(string Id, bool Paused, string? Loop);

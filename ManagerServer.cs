@@ -19,6 +19,8 @@ namespace MySamsungManager;
 ///   GET  /api/tvinfo?...               → espaço da TV e da pen USB
 ///   GET  /api/log?m=                   → mensagens de diagnóstico da app da TV
 ///   POST /api/library                  → estado da app da TV: pastas da pen, vídeos, o que está a dar (ver TvLibrary)
+///   POST /api/diskbytes?id=&amp;off=          → bocado (base64) de um filme do disco da TV, para fazer a imagem (ver DiskThumbs)
+///   GET  /diskthumbs/{id}.jpg          → imagem de um filme do disco, feita pelo PC
 /// </summary>
 public sealed partial class ManagerServer : IDisposable
 {
@@ -27,12 +29,14 @@ public sealed partial class ManagerServer : IDisposable
     private readonly LinkStore _store;
     private readonly Preparer _preparer;
     private readonly TvLibrary _library;
+    private readonly DiskThumbs _disk;
     private readonly CancellationTokenSource _cts = new();
     private TcpListener? _listener;
     private long _lastTvTicks;
 
-    public ManagerServer(LinkStore store, Preparer preparer, TvLibrary library)
+    public ManagerServer(LinkStore store, Preparer preparer, TvLibrary library, DiskThumbs disk)
     {
+        _disk = disk;
         _store = store;
         _preparer = preparer;
         _library = library;
@@ -93,7 +97,10 @@ public sealed partial class ManagerServer : IDisposable
                     object? play = pr == null ? null : new { id = pr.Value.Id, seq = pr.Value.Seq, ageSec = (DateTime.UtcNow - pr.Value.Utc).TotalSeconds };
                     // + mudanças às pastas pedidas no PC (ops) e a revisão das pastas que o PC conhece
                     var (ops, lib) = _library.ForTv();
-                    var body = JsonSerializer.Serialize(new { version = _store.Version, links = _store.All, play, ops, lib }, LinkStore.JsonOptions);
+                    // + imagens dos filmes do disco: bocados que o PC quer ler e imagens prontas ({id: versão})
+                    var diskThumbs = _library.View().Items.Where(i => i.Disk && DiskThumbs.Has(i.Id))
+                        .ToDictionary(i => i.Id, i => File.GetLastWriteTimeUtc(DiskThumbs.FileFor(i.Id)).Ticks.ToString());
+                    var body = JsonSerializer.Serialize(new { version = _store.Version, links = _store.All, play, ops, lib, reads = _disk.Reads(), diskThumbs }, LinkStore.JsonOptions);
                     await SendAsync(s, 200, "application/json; charset=utf-8", body);
                     return;
                 }
@@ -101,7 +108,27 @@ public sealed partial class ManagerServer : IDisposable
                 if (method == "POST" && path == "/api/library")
                 {
                     _library.Receive(reqBody);
+                    _disk.Consider(_library.View().Items);
                     await SendAsync(s, 200, "application/json", "{\"ok\":true}");
+                    return;
+                }
+
+                if (method == "POST" && path == "/api/diskbytes")
+                {
+                    if (long.TryParse(q["off"], out var off) && q["id"] is { } did) _disk.Piece(did, off, reqBody);
+                    await SendAsync(s, 200, "application/json", "{\"ok\":true}");
+                    return;
+                }
+
+                var dthumb = DiskThumbRx().Match(path);
+                if (dthumb.Success && method == "GET")
+                {
+                    var f = DiskThumbs.FileFor(dthumb.Groups[1].Value);
+                    if (!File.Exists(f)) { await SendAsync(s, 404, "text/plain", ""); return; }
+                    var bytes = await File.ReadAllBytesAsync(f, ct);
+                    var hdr = $"HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: {bytes.Length}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+                    await s.WriteAsync(Encoding.ASCII.GetBytes(hdr), ct);
+                    await s.WriteAsync(bytes, ct);
                     return;
                 }
 
@@ -303,4 +330,5 @@ public sealed partial class ManagerServer : IDisposable
     [GeneratedRegex(@"^/files/([A-Za-z0-9]{1,32})(\.s\d{1,2}\.srt|\.p\d{2}\.mkv|\.mp4|\.mkv|\.m4v|\.mov)$")] private static partial Regex FileRx();
     [GeneratedRegex(@"bytes=(\d+)-(\d*)")] private static partial Regex RangeRx();
     [GeneratedRegex(@"^/thumbs/([A-Za-z0-9]{1,32})\.jpg$")] private static partial Regex ThumbRx();
+    [GeneratedRegex(@"^/diskthumbs/([A-Za-z0-9]{1,32})\.jpg$")] private static partial Regex DiskThumbRx();
 }

@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     private readonly AppSettings _settings = AppSettings.Load();
     private readonly LinkStore _store = new();
     private readonly TvLibrary _library = new();
+    private readonly DiskThumbs _diskThumbs = new();
     private readonly ManagerServer _server;
     private readonly Preparer _preparer;
     private readonly ObservableCollection<LinkItem> _items = [];
@@ -33,13 +34,14 @@ public partial class MainWindow : Window
         _store.Load();
         _library.Load();
         _preparer = new Preparer(_store);
-        _server = new ManagerServer(_store, _preparer, _library);
+        _server = new ManagerServer(_store, _preparer, _library, _diskThumbs);
         Tiles.ItemsSource = _items;
         _store.Changed += () => Dispatcher.BeginInvoke(RefreshTiles);
         // separador "Como na TV": redesenha quando a TV manda o estado ou se muda algo aqui
         TvTab.Init(_library, _store, _server, (t, s) => ShowToast(t, s), () => TvAppOpen, OpenTvAppAsync);
         _library.Changed += () => Dispatcher.BeginInvoke(TvTab.Refresh);
         _store.Changed += () => Dispatcher.BeginInvoke(TvTab.Refresh);
+        _diskThumbs.Changed += () => Dispatcher.BeginInvoke(TvTab.Refresh);
         PickList.ItemsSource = _picked; // pode vir da thread do servidor (a TV apagou)
 
         try

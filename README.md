@@ -21,6 +21,10 @@ App do PC (WPF / .NET 8) que gere a app [mysamsung](https://github.com/xjpmauric
   - `GET /files/{id}.mp4` (ou `.mkv`) — o vídeo preparado (suporta Range); `GET /files/{id}.s{N}.srt` — legendas UTF-8
   - `GET /thumbs/{id}.jpg` — imagem do tile
   - `GET /api/progress`, `/api/tvinfo`, `/api/log` — progresso da receção, espaço da pen, diagnóstico
+- Imagens dos filmes da pasta **Movies** do disco da TV (`DiskThumbs.cs`): o PC pede à TV só os bocados necessários
+  (`reads` no `/api/links`, a TV manda-os em `POST /api/diskbytes`), reconstrói o ficheiro com o resto a zeros e tira um
+  keyframe com o ffmpeg; ficam em `%LOCALAPPDATA%\MySamsungManager\diskthumbs` e a TV copia-as para a pen
+  (`GET /diskthumbs/{id}.jpg`, lista em `diskThumbs` no `/api/links`).
 - Separador **Como na TV** (barra de título): o ecrã da app da TV para o rato — pastas com PIN (pedido sempre que se
   entra; a pasta volta a trancar ao mudar de separador ou minimizar), playlists, seleção / selecionar todos, mover,
   remover da pasta, espaço e duração de cada pasta, e uma barra com o que está a dar na TV (pausa / continuar / parar).

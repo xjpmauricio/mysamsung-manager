@@ -353,7 +353,7 @@ public static partial class FfmpegTools
     [GeneratedRegex(@"URI=""([^""]+)""")] private static partial Regex MapUriRx();
 
     /// <summary>Corre o ffmpeg e devolve (código, stdout, stderr).</summary>
-    private static async Task<(int Code, byte[] Out, string Err)> RunAsync(IEnumerable<string> args, TimeSpan timeout, CancellationToken ct, bool binaryOut = false)
+    internal static async Task<(int Code, byte[] Out, string Err)> RunAsync(IEnumerable<string> args, TimeSpan timeout, CancellationToken ct, bool binaryOut = false)
     {
         var psi = new ProcessStartInfo(Path) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true };
         foreach (var a in args) psi.ArgumentList.Add(a);

@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -52,7 +52,9 @@ public partial class TvView : UserControl
         foreach (var t in _view.Items)
         {
             links.TryGetValue(t.Id, out var l);
-            list.Add(new Item(t.Id, t.Title, t.Source, t.Size, t.Dur > 0 ? t.Dur : (int)(l?.DurationSec ?? 0), t.State, t.Cls, t.Ok, t.Disk, l?.Thumbnail));
+            list.Add(new Item(t.Id, t.Title, t.Source, t.Size, t.Dur > 0 ? t.Dur : (int)(l?.DurationSec ?? 0), t.State, t.Cls, t.Ok, t.Disk,
+                               // filme do disco: a imagem que o PC fez (DiskThumbs)
+                               t.Disk ? (DiskThumbs.Has(t.Id) ? DiskThumbs.FileFor(t.Id) : null) : l?.Thumbnail));
             seen.Add(t.Id);
         }
         // a TV ainda não os conhece (app fechada): como o PC os vê
@@ -284,17 +286,11 @@ public partial class TvView : UserControl
         bool locked = IsLocked(f);
         var card = Card((Brush)FindResource("LineBrush"), out var body);
         var th = Thumb(Grad("#252046", "#10283D"));
-        th.Children.Add(Glyph("", 52, locked ? Hex("#6B7390") : Hex("#7C9CFF")));
-        if (locked)
-            th.Children.Add(new Border
-            {
-                Width = 34, Height = 34, CornerRadius = new CornerRadius(17), Background = Hex("#0B0D12"), BorderBrush = Hex("#FACC15"),
-                BorderThickness = new Thickness(2), Margin = new Thickness(0, 26, 0, 0), Child = Glyph("", 14, Hex("#FACC15")),
-            });
+        th.Children.Add(Glyph("", 52, Hex("#7C9CFF")));
         body.Children.Add(th);
-        // pasta com PIN: só o nome — nada sobre os vídeos que tem
+        // pasta com PIN: igual às outras (sem cadeado nem aviso), mas sem nada sobre os vídeos que tem
         int n = locked ? 0 : all.Count(x => FolderIdOf(x.Id) == f.Id);
-        body.Children.Add(Info(f.Name, locked ? "Pasta protegida com PIN" : "Pasta", locked ? "" : n == 1 ? "1 vídeo" : $"{n} vídeos",
+        body.Children.Add(Info(f.Name, "Pasta", locked ? "" : n == 1 ? "1 vídeo" : $"{n} vídeos",
                                Hex("#9AA3B8"), "Clicar para abrir", Chip("", "Apagar pasta", () => AskDeleteFolder(f), Hex("#EF4444"))));
         card.MouseLeftButtonUp += (_, _) => EnterFolder(f);
         return card;
