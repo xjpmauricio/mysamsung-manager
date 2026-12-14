@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
@@ -27,7 +27,7 @@ public partial class RemotePlayer : UserControl
     // o que se carregou aqui e a TV ainda não mostrou: vale até ela o mostrar (ou desistir ao fim de uns segundos)
     private readonly List<(DateTime Until, Func<TvPlayerState, TvPlayerState> Apply)> _pending = [];
     private double? _seekTarget; private DateTime _seekUntil, _seekSent;
-    private bool _dragging, _volDragging, _updating;
+    private bool _dragging, _volDragging;
     private Popup? _menu;
 
     /// <summary>A barra apareceu ou desapareceu (a janela reserva-lhe o espaço no fundo).</summary>
@@ -39,15 +39,76 @@ public partial class RemotePlayer : UserControl
         SizeChanged += (_, _) => { if (IsBig) FitCard(); };
         _tick = new DispatcherTimer(TimeSpan.FromMilliseconds(200), DispatcherPriority.Normal, (_, _) => Render(), Dispatcher);
         _tick.Stop();
+        // Barra do filme: clicar num ponto salta para lá; arrastar mostra o tempo e salta ao largar.
         foreach (var s in new[] { BigSlider, BarSlider })
+            Scrub(s, on => _dragging = on,
+                  (v, done) => { if (_st != null) ShowTime(v, _st.Dur, Remaining); if (done) SeekTo(v); });
+        // Volume: a TV acompanha enquanto se arrasta (no máximo ~7 vezes por segundo); a roda do rato muda de 5 em 5.
+        Scrub(VolSlider, on => _volDragging = on, (v, done) =>
         {
-            s.PreviewMouseLeftButtonDown += (_, _) => _dragging = true;
-            s.PreviewMouseLeftButtonUp += (o, _) => { if (_dragging) { _dragging = false; SeekTo(((Slider)o).Value); } };
-            s.ValueChanged += (o, _) => { if (!_updating && _dragging && _st != null) ShowTime(((Slider)o).Value, _st.Dur, Remaining); };
+            int n = (int)Math.Round(v);
+            VolText.Text = n.ToString();
+            if (done ? n != _volSent || DateTime.UtcNow - _volSentUtc > TimeSpan.FromSeconds(1)
+                     : n != _volSent && DateTime.UtcNow - _volSentUtc > TimeSpan.FromMilliseconds(150)) SetVolume(n);
+        });
+        VolSlider.PreviewMouseWheel += (_, e) =>
+        {
+            e.Handled = true;
+            var s = Shown();
+            if (s != null) SetVolume(Math.Clamp(s.Vol + (e.Delta > 0 ? 5 : -5), 0, 100));
+        };
+    }
+
+    private int _volSent = -1;
+    private DateTime _volSentUtc;
+
+    /// <summary>
+    /// Barra que responde ao rato em qualquer ponto (o Slider do WPF só arrasta a partir da bolinha, e com
+    /// IsMoveToPointEnabled o clique salta mas não arrasta): carregar põe a barra no ponto, arrastar segue o rato,
+    /// largar acaba. <paramref name="change"/> recebe o valor e se é o fim (largou).
+    /// Com IsMoveToPointEnabled (estilo Timeline) o próprio Slider trata o clique e marca-o como tratado — os
+    /// nossos handlers nunca corriam (a bolinha saltava, mas nada ia para a TV e voltava atrás). Aqui desliga-se
+    /// e os handlers ouvem também os eventos já tratados.
+    /// </summary>
+    private void Scrub(Slider s, Action<bool> dragging, Action<double, bool> change)
+    {
+        bool on = false;
+        s.IsMoveToPointEnabled = false;
+        // valor no ponto do rato (Track.ValueFromPoint é relativo à posição da bolinha: não serve aqui)
+        double ValueAt(MouseEventArgs e)
+        {
+            double thumb = (s.Template.FindName("PART_Track", s) as Track)?.Thumb?.ActualWidth ?? 0;
+            double w = s.ActualWidth - thumb;
+            if (w <= 0) return s.Value;
+            double f = Math.Clamp((e.GetPosition(s).X - thumb / 2) / w, 0, 1);
+            return s.Minimum + f * (s.Maximum - s.Minimum);
         }
-        VolSlider.PreviewMouseLeftButtonDown += (_, _) => _volDragging = true;
-        VolSlider.PreviewMouseLeftButtonUp += (_, _) => { if (_volDragging) { _volDragging = false; SetVolume((int)Math.Round(VolSlider.Value)); } };
-        VolSlider.ValueChanged += (_, _) => { if (!_updating && _volDragging) VolText.Text = ((int)VolSlider.Value).ToString(); };
+        void Set(double v, bool done)
+        {
+            s.Value = v;
+            change(v, done);
+        }
+        void End() { if (!on) return; on = false; dragging(false); }
+        s.AddHandler(PreviewMouseLeftButtonDownEvent, new MouseButtonEventHandler((_, e) =>
+        {
+            if (!s.IsEnabled) return;
+            e.Handled = true;
+            on = s.CaptureMouse();
+            dragging(on);
+            Set(ValueAt(e), done: !on);
+        }), handledEventsToo: true);
+        s.PreviewMouseMove += (_, e) => { if (on && e.LeftButton == MouseButtonState.Pressed) Set(ValueAt(e), done: false); };
+        s.AddHandler(PreviewMouseLeftButtonUpEvent, new MouseButtonEventHandler((_, e) =>
+        {
+            if (!on) return;
+            e.Handled = true;
+            var v = ValueAt(e);
+            End();
+            s.ReleaseMouseCapture();
+            Set(v, done: true);
+        }), handledEventsToo: true);
+        // perdeu o rato sem largar (outra janela, Alt+Tab): acaba onde estava
+        s.LostMouseCapture += (_, _) => { if (on) { End(); change(s.Value, true); } };
     }
 
     /// <param name="look">Título e imagem a mostrar para um vídeo (o separador "Como na TV" esconde os das pastas com PIN).</param>
@@ -153,23 +214,18 @@ public partial class RemotePlayer : UserControl
         else StatusBox.Visibility = Visibility.Collapsed;
 
         double now = Now(s);
-        _updating = true;
-        try
+        if (!_dragging)
         {
-            if (!_dragging)
-            {
-                BarSlider.Maximum = BigSlider.Maximum = Math.Max(1, s.Dur);
-                BarSlider.Value = BigSlider.Value = now;
-                ShowTime(now, s.Dur, s.Remaining);
-            }
-            BarSlider.IsEnabled = BigSlider.IsEnabled = s.Dur > 0 && s.Started && s.Error == null;
-            if (!_volDragging)
-            {
-                VolSlider.Value = s.Vol;
-                VolText.Text = s.Vol.ToString();
-            }
+            BarSlider.Maximum = BigSlider.Maximum = Math.Max(1, s.Dur);
+            BarSlider.Value = BigSlider.Value = now;
+            ShowTime(now, s.Dur, s.Remaining);
         }
-        finally { _updating = false; }
+        BarSlider.IsEnabled = BigSlider.IsEnabled = s.Dur > 0 && s.Started && s.Error == null;
+        if (!_volDragging)
+        {
+            VolSlider.Value = s.Vol;
+            VolText.Text = s.Vol.ToString();
+        }
         BigMute.Content = s.Vol == 0 ? "" : s.Vol < 35 ? "" : s.Vol < 70 ? "" : "";
 
         var cur = s.Audio != null && s.AudioSel >= 0 && s.AudioSel < s.Audio.Count ? s.Audio[s.AudioSel] : null;
@@ -281,6 +337,7 @@ public partial class RemotePlayer : UserControl
 
     private void SetVolume(int v)
     {
+        _volSent = v; _volSentUtc = DateTime.UtcNow;
         Send("vol", v: v);
         Expect(x => x with { Vol = v });
     }
