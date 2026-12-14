@@ -40,6 +40,7 @@ public partial class MainWindow : Window
         // separador "Como na TV": redesenha quando a TV manda o estado ou se muda algo aqui
         TvTab.Init(_library, _store, _server, (t, s) => ShowToast(t, s), () => TvAppOpen, OpenTvAppAsync);
         _library.Changed += () => Dispatcher.BeginInvoke(TvTab.Refresh);
+        _library.Changed += () => Dispatcher.BeginInvoke(RefreshFolderPick);
         _store.Changed += () => Dispatcher.BeginInvoke(TvTab.Refresh);
         _diskThumbs.Changed += () => Dispatcher.BeginInvoke(TvTab.Refresh);
         PickList.ItemsSource = _picked; // pode vir da thread do servidor (a TV apagou)
@@ -56,6 +57,7 @@ public partial class MainWindow : Window
 
         _preparer.Resume(); // o que ficou a meio da última vez
         OpenOnSendToggle.IsChecked = _settings.OpenOnSend;
+        RefreshFolderPick();
         RefreshTiles();
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
@@ -233,10 +235,11 @@ public partial class MainWindow : Window
                 ShowToast($"Atenção: o vídeo (≈ {LinkItem.FormatSize(link.SizeBytes)}) pode não caber no armazenamento USB da TV ({LinkItem.FormatSize(usbFree)} livres).", 7);
             _store.Add(link);
             _preparer.Enqueue(link.Id);
+            var where = PlaceOnTv([link.Id]);
             LinkBox.Clear();
             ShowToast(link.Convert
-                ? $"A enviar: {link.Title} — está em {link.Codec?.ToUpperInvariant()}, o PC converte para H.264 antes de enviar."
-                : $"A enviar: {link.Title}", link.Convert ? 6 : 4);
+                ? $"A enviar: {link.Title}{where} — está em {link.Codec?.ToUpperInvariant()}, o PC converte para H.264 antes de enviar."
+                : $"A enviar: {link.Title}{where}", link.Convert ? 6 : 4);
             if (OpenOnSendToggle.IsChecked == true && !TvAppOpen) await OpenTvAppAsync();
         }
         catch (Exception ex)
@@ -419,9 +422,41 @@ public partial class MainWindow : Window
             _picked.Remove(pf);
             await Task.Delay(5);
         }
+        var where = PlaceOnTv(ready.Select(x => x.Link!.Id).ToList());
         UpdatePickUi();
-        ShowToast(ready.Count == 1 ? $"A enviar: {ready[0].Link!.Title}" : $"A enviar {ready.Count} vídeos do PC — um de cada vez.");
+        ShowToast(ready.Count == 1 ? $"A enviar: {ready[0].Link!.Title}{where}" : $"A enviar {ready.Count} vídeos do PC{where} — um de cada vez.");
         if (OpenOnSendToggle.IsChecked == true && !TvAppOpen) await OpenTvAppAsync();
+    }
+
+    // ================= pasta na TV para os vídeos enviados =================
+
+    /// <summary>Opção da lista "Pasta na TV" (Id null = início).</summary>
+    private sealed record FolderChoice(string? Id, string Name)
+    {
+        public override string ToString() => Name; // o estilo da ComboBox mostra ToString()
+    }
+
+    /// <summary>Atualiza a lista com as pastas da TV, mantendo a escolha (pasta apagada → início).</summary>
+    private void RefreshFolderPick()
+    {
+        if (FolderPick == null) return;
+        var keep = (FolderPick.SelectedItem as FolderChoice)?.Id;
+        var list = new List<FolderChoice> { new(null, "Início (sem pasta)") };
+        list.AddRange(_library.View().Folders.Select(f => new FolderChoice(f.Id, f.Name)));
+        if (FolderPick.ItemsSource is List<FolderChoice> old && old.SequenceEqual(list)) return;
+        FolderPick.ItemsSource = list;
+        FolderPick.SelectedItem = list.FirstOrDefault(c => c.Id == keep) ?? list[0];
+    }
+
+    /// <summary>
+    /// Põe os vídeos na pasta escolhida: a TV aplica a mudança mesmo antes de os vídeos chegarem.
+    /// Uma pasta com PIN também serve — quem escolhe no PC não precisa do PIN. Devolve " → pasta «X»" (ou "").
+    /// </summary>
+    private string PlaceOnTv(List<string> ids)
+    {
+        if (FolderPick?.SelectedItem is not FolderChoice { Id: { } fid } c || ids.Count == 0) return "";
+        _library.Enqueue(new TvOp(0, "move", Ids: ids, Folder: fid));
+        return $" → pasta «{c.Name}»";
     }
 
     private void OpenOnSend_Changed(object sender, RoutedEventArgs e)

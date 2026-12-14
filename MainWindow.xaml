@@ -348,10 +348,19 @@
                         </Grid>
                     </StackPanel>
 
-                    <CheckBox x:Name="OpenOnSendToggle" Style="{StaticResource Toggle}" HorizontalAlignment="Left" Margin="0,14,0,0"
-                              Checked="OpenOnSend_Changed" Unchecked="OpenOnSend_Changed">
-                        <TextBlock Text="Abrir a app na TV ao enviar" Margin="0,0,12,0"/>
-                    </CheckBox>
+                    <!-- abrir a app ao enviar · em que pasta da TV ficam (as com PIN também, sem pedir o PIN) -->
+                    <Grid Margin="0,14,0,0">
+                        <CheckBox x:Name="OpenOnSendToggle" Style="{StaticResource Toggle}" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                  Checked="OpenOnSend_Changed" Unchecked="OpenOnSend_Changed">
+                            <TextBlock Text="Abrir a app na TV ao enviar" Margin="0,0,12,0"/>
+                        </CheckBox>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <TextBlock Text="&#xE8B7;" FontFamily="{StaticResource IconFont}" FontSize="13" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"/>
+                            <TextBlock Text="Pasta na TV" FontSize="12.5" Foreground="{StaticResource MutedBrush}" Margin="8,0,10,0" VerticalAlignment="Center"/>
+                            <ComboBox x:Name="FolderPick" Width="230"
+                                      ToolTip="Onde os vídeos ficam na app da TV: no início ou numa pasta"/>
+                        </StackPanel>
+                    </Grid>
                 </StackPanel>
             </Border>
 

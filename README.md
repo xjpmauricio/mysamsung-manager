@@ -6,6 +6,8 @@ App do PC (WPF / .NET 8) que gere a app [mysamsung](https://github.com/xjpmauric
   **Vídeos do PC** (vários de uma vez: botão, arrastar ficheiros ou pastas, ou `MySamsungManager.exe filme.mkv [--send]`).
   Cada vídeo mostra o tamanho que vai ocupar e o que lhe vai acontecer; a barra da pen soma o já ocupado, o que está na
   fila e a seleção — se não couber, o envio fica bloqueado com o que falta. Vídeos com mais de 2 GB vão em partes (a TV não grava ficheiros maiores), cortadas sem perda; o leitor da TV junta-as num só filme.
+- **Pasta na TV**: escolhe onde os vídeos enviados ficam na app da TV — no início ou numa pasta que já exista (também
+  as com PIN, sem pedir o PIN). A TV põe-nos lá logo, mesmo antes de chegarem.
 - Ficheiros do PC .mkv/.mp4/.mov que a TV lê (H.264 8 bits, HEVC, VP9; AAC, AC3, E-AC3, MP3) vão **tal como estão** (sem cópia);
   os outros passam a MP4 (vídeo copiado, ou H.264 se for preciso; áudio DTS/TrueHD/… em AAC).
 - Todas as faixas de áudio vão para a TV; as legendas vêm dos .srt ao lado do filme (mesmo nome, `Filme.pt.srt`, pasta `Subs`,
