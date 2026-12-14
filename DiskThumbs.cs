@@ -45,6 +45,22 @@ public sealed class DiskThumbs
     public static bool Has(string id) => File.Exists(FileFor(id));
     private static string FailFile(string id) => Path.Combine(Dir, id + ".fail");
 
+    /// <summary>
+    /// A TV mudou os ids dos filmes (antigo → novo: deixaram de ter o nome do disco). As imagens já feitas passam
+    /// para os ids novos, em vez de se voltarem a fazer.
+    /// </summary>
+    public static void Rename(IReadOnlyDictionary<string, string>? map)
+    {
+        if (map == null) return;
+        foreach (var (oldId, newId) in map)
+        {
+            if (!SafeId(oldId) || !SafeId(newId)) continue;
+            try { if (Has(oldId) && !Has(newId)) File.Move(FileFor(oldId), FileFor(newId)); }
+            catch (Exception ex) { Log.Write($"imagem {oldId} → {newId}: {ex.Message}"); }
+        }
+    }
+    private static bool SafeId(string? id) => !string.IsNullOrEmpty(id) && id.Length <= 32 && id.All(char.IsAsciiLetterOrDigit);
+
     /// <summary>Filmes do disco que a TV mostra: os que ainda não têm imagem entram na fila.</summary>
     public void Consider(IEnumerable<TvItem> items)
     {

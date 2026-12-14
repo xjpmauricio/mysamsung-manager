@@ -19,7 +19,9 @@ public sealed record TvNow(string Id, bool Paused, string? Loop);
 /// <summary>Estado que a app da TV manda (POST /api/library): pastas da pen ligada, vídeos e o que está a dar.</summary>
 public sealed record TvState(
     int Rev, long OpSeq, string? Drive,
-    List<TvFolder> Folders, Dictionary<string, string> FolderOf, List<TvItem> Items, TvNow? Now, List<TvPlaylist>? Playlists = null);
+    List<TvFolder> Folders, Dictionary<string, string> FolderOf, List<TvItem> Items, TvNow? Now, List<TvPlaylist>? Playlists = null,
+    /// <summary>Ids antigos dos filmes do disco → novos (a TV deixou de pôr o nome do disco no id).</summary>
+    Dictionary<string, string>? DiskIdMap = null);
 
 /// <summary>
 /// Mudança pedida no PC; a TV aplica-a (uma só vez, pelo número) na próxima consulta (~3 s) e devolve o estado novo.
@@ -104,6 +106,8 @@ public sealed class TvLibrary
         catch (Exception ex) { Log.Write("tvlibrary: estado inválido: " + ex.Message); return; }
         if (st == null) return;
         st = st with { Folders = st.Folders ?? [], FolderOf = st.FolderOf ?? [], Items = st.Items ?? [], Playlists = st.Playlists ?? [] };
+        DiskThumbs.Rename(st.DiskIdMap);
+        st = st with { DiskIdMap = null }; // não precisa de ficar guardado
         lock (_gate)
         {
             _state = st;
