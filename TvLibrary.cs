@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -19,7 +19,9 @@ public sealed record TvItem(string Id, string Title, bool Disk, string Source, l
     /// <summary>Línguas das legendas que o vídeo tem na TV ("" = desconhecida); vazio = sem legendas.</summary>
     List<string>? SubLangs = null,
     /// <summary>Filme do disco: línguas das legendas embutidas no MKV; [] = não tem; null = a TV ainda não leu o ficheiro.</summary>
-    List<string>? EmbSubs = null);
+    List<string>? EmbSubs = null,
+    /// <summary>Filme do disco em partes (descarregado pela TV): tamanho da 1.ª parte, a que se lê para a imagem.</summary>
+    long? ReadSize = null);
 
 /// <summary>O que a TV está a dar: id, em pausa, e "2 de 5" quando é a reprodução em loop.</summary>
 public sealed record TvNow(string Id, bool Paused, string? Loop);

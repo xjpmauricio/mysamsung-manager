@@ -182,6 +182,15 @@
                             <TextBlock Text="Como na TV" Margin="7,0,0,0" FontSize="12.5" VerticalAlignment="Center"/>
                         </StackPanel>
                     </RadioButton>
+                    <RadioButton x:Name="ViewDl" Style="{StaticResource Segment}" GroupName="MainView" Checked="View_Changed" MinWidth="120" Height="30" Margin="3,0,0,0">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE896;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center"/>
+                            <TextBlock Text="Downloads" Margin="7,0,0,0" FontSize="12.5" VerticalAlignment="Center"/>
+                            <Border x:Name="DlBadge" CornerRadius="7" Padding="6,0" Margin="7,0,0,0" Background="#33FFFFFF" VerticalAlignment="Center" Visibility="Collapsed">
+                                <TextBlock x:Name="DlBadgeText" FontSize="11" FontWeight="SemiBold"/>
+                            </Border>
+                        </StackPanel>
+                    </RadioButton>
                 </StackPanel>
             </Border>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
@@ -200,6 +209,9 @@
 
         <!-- separador "Como na TV" -->
         <local:TvView x:Name="TvTab" Grid.Row="1" Margin="24,10,24,78" Visibility="Collapsed"/>
+
+        <!-- separador "Downloads": links que a TV descarrega para o disco USB -->
+        <local:DownloadsView x:Name="DlTab" Grid.Row="1" Visibility="Collapsed"/>
 
         <Grid x:Name="SendView" Grid.Row="1" Margin="32,8,20,0">
             <Grid.RowDefinitions>

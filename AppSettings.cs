@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Text.Json;
 
 namespace MySamsungManager;
@@ -7,6 +7,8 @@ public sealed class AppSettings
 {
     /// <summary>Abrir a app na TV sempre que se envia um link.</summary>
     public bool OpenOnSend { get; set; } = true;
+    /// <summary>A TV ligou e há downloads por acabar: abrir a app mysamsung na TV para continuarem.</summary>
+    public bool OpenForDownloads { get; set; } = true;
     public string? TvUdn { get; set; }
     public string? TvAddress { get; set; }
     /// <summary>Última pasta de onde se escolheram vídeos.</summary>

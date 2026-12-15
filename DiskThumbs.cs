@@ -74,7 +74,8 @@ public sealed class DiskThumbs
                 // já falhou: tenta outra vez só passado um dia
                 if (File.Exists(FailFile(it.Id)) && DateTime.UtcNow - File.GetLastWriteTimeUtc(FailFile(it.Id)) < TimeSpan.FromDays(1)) continue;
                 _queued.Add(it.Id);
-                _todo.Enqueue((it.Id, it.Size, ext));
+                // filme em partes (descarregado pela TV): a imagem sai da 1.ª parte, que é um MKV completo
+                _todo.Enqueue((it.Id, it.ReadSize is > 0 ? it.ReadSize.Value : it.Size, ext));
             }
             NextJob();
         }

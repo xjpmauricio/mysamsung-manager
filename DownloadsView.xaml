@@ -1,0 +1,214 @@
+<UserControl x:Class="MySamsungManager.DownloadsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:MySamsungManager">
+    <!-- Separador "Downloads": links de filmes que a TV descarrega diretamente para o disco USB.
+         O PC só verifica os links (tamanho, tipo, espaço) e manda-os à TV; o estado vem da TV (TvDownloads). -->
+    <UserControl.Resources>
+        <!-- barra de progresso fina -->
+        <ControlTemplate x:Key="ThinBar" TargetType="ProgressBar">
+            <Grid x:Name="PART_Track">
+                <Border x:Name="PART_Indicator" HorizontalAlignment="Left" CornerRadius="3" Background="{TemplateBinding Foreground}"/>
+            </Grid>
+        </ControlTemplate>
+        <Style x:Key="SmallButton" TargetType="Button" BasedOn="{StaticResource GhostButton}">
+            <Setter Property="Height" Value="34"/>
+            <Setter Property="Padding" Value="12,0"/>
+            <Setter Property="Margin" Value="8,0,0,0"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Margin="32,8,32,0">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <StackPanel>
+            <TextBlock Text="Downloads na TV" FontSize="26" FontWeight="SemiBold"/>
+            <TextBlock Text="Cola links de filmes: a TV descarrega-os diretamente para o disco USB (o PC pode ficar desligado). Cada filme aparece na pasta escolhida quando estiver completo e verificado."
+                       FontSize="13" Foreground="{StaticResource MutedBrush}" Margin="0,6,0,0" TextWrapping="Wrap"/>
+        </StackPanel>
+
+        <!-- ===== novos links ===== -->
+        <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,18,0,0" Padding="20,16,20,16">
+            <StackPanel>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid>
+                        <TextBox x:Name="LinksBox" Height="76" FontSize="13" AcceptsReturn="True" TextWrapping="NoWrap"
+                                 VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" Padding="10,8"
+                                 TextChanged="LinksBox_TextChanged" PreviewKeyDown="LinksBox_PreviewKeyDown"/>
+                        <TextBlock x:Name="LinksPlaceholder" IsHitTestVisible="False" Margin="15,11,0,0" FontSize="13" Foreground="#5D6578"
+                                   Text="Um link por linha: https://…/Filme.mkv   (Ctrl+V cola vários · Ctrl+Enter verifica)"/>
+                    </Grid>
+                    <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Top">
+                        <Button x:Name="CheckButton" Style="{StaticResource GhostButton}" Height="36" Padding="16,0" Click="Check_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE721;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center"/>
+                                <TextBlock Text="Verificar links" Margin="8,0,0,0" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                            <TextBlock Text="&#xE8B7;" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"/>
+                            <TextBlock Text="Pasta na TV" FontSize="12" Foreground="{StaticResource MutedBrush}" Margin="7,0,8,0" VerticalAlignment="Center"/>
+                            <ComboBox x:Name="FolderPick" Width="170" ToolTip="Onde os filmes ficam na app da TV (e no disco: Movies/&lt;pasta&gt;)"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+
+                <!-- links verificados: o que vai ser descarregado -->
+                <ScrollViewer x:Name="CandScroll" MaxHeight="200" VerticalScrollBarVisibility="Auto" Margin="0,12,0,0" Visibility="Collapsed">
+                    <ItemsControl x:Name="CandList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type local:DlCandidate}">
+                                <Border CornerRadius="11" Padding="14,8" Margin="0,0,0,6" Background="{StaticResource Surface2Brush}"
+                                        BorderBrush="{StaticResource LineBrush}" BorderThickness="1">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Url}"/>
+                                            <TextBlock Text="{Binding Detail}" Foreground="{Binding DetailBrush}" FontSize="11.5" Margin="0,3,0,0"
+                                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding Detail}"/>
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="1" Text="{Binding SizeText}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" Margin="14,0,8,0"/>
+                                        <Button Grid.Column="2" Style="{StaticResource GhostButton}" Width="30" Height="30" Padding="0" Click="CandRemove_Click"
+                                                Tag="{Binding}" ToolTip="Tirar da lista">
+                                            <TextBlock Text="&#xE711;" FontFamily="{StaticResource IconFont}" FontSize="10"/>
+                                        </Button>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+
+                <!-- espaço no disco da TV e enviar -->
+                <Grid x:Name="SendRow" Margin="0,10,0,0" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,20,0">
+                        <TextBlock x:Name="SpaceText" FontSize="12" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="SpaceWarn" FontSize="12" Foreground="#FF8A8A" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+                    </StackPanel>
+                    <Button x:Name="SendButton" Grid.Column="1" Style="{StaticResource PrimaryButton}" Height="42" Padding="20,0" Click="Send_Click" IsEnabled="False">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE896;" FontFamily="{StaticResource IconFont}" FontSize="14" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="SendLabel" Text="Descarregar na TV" Margin="9,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- ===== lista de downloads ===== -->
+        <Grid Grid.Row="2" Margin="0,22,0,10">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="Downloads" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <Border CornerRadius="9" Padding="9,2" Margin="10,0,0,0" Background="{StaticResource Surface2Brush}" VerticalAlignment="Center">
+                    <TextBlock x:Name="CountText" Text="0" FontSize="12" FontWeight="SemiBold"/>
+                </Border>
+                <Button x:Name="PauseAllButton" Style="{StaticResource SmallButton}" Margin="14,0,0,0" Click="PauseAll_Click" ToolTip="Pausa todos os downloads em curso e na fila">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE769;" FontFamily="{StaticResource IconFont}" FontSize="11" VerticalAlignment="Center"/>
+                        <TextBlock Text="Pausar todos" Margin="7,0,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Button x:Name="ResumeAllButton" Style="{StaticResource SmallButton}" Click="ResumeAll_Click" ToolTip="Retoma todos os downloads em pausa">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE768;" FontFamily="{StaticResource IconFont}" FontSize="11" VerticalAlignment="Center"/>
+                        <TextBlock Text="Retomar todos" Margin="7,0,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Button x:Name="ClearButton" Style="{StaticResource SmallButton}" Click="Clear_Click" ToolTip="Tira da lista os downloads concluídos (os filmes ficam no disco)">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE894;" FontFamily="{StaticResource IconFont}" FontSize="11" VerticalAlignment="Center"/>
+                        <TextBlock Text="Limpar concluídos" Margin="7,0,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+            <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock x:Name="TvText" FontSize="11.5" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" Margin="0,0,16,0"/>
+                <CheckBox x:Name="AutoOpenToggle" Style="{StaticResource Toggle}" VerticalAlignment="Center" Checked="AutoOpen_Changed" Unchecked="AutoOpen_Changed"
+                          ToolTip="Quando a TV liga e há downloads por acabar, o PC abre a app mysamsung na TV para eles continuarem">
+                    <TextBlock Text="Abrir a app na TV para continuar" FontSize="12" Margin="0,0,10,0"/>
+                </CheckBox>
+            </StackPanel>
+        </Grid>
+
+        <Grid Grid.Row="3">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,0,72">
+                <ItemsControl x:Name="Rows">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="{x:Type local:DlRow}">
+                            <Border CornerRadius="14" Padding="16,12" Margin="0,0,0,8" Background="{StaticResource SurfaceBrush}"
+                                    BorderBrush="{StaticResource LineBrush}" BorderThickness="1">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="40" Height="40" CornerRadius="11" Background="{StaticResource Surface2Brush}" VerticalAlignment="Top" Margin="0,2,14,0">
+                                        <TextBlock Text="{Binding Icon}" FontFamily="{StaticResource IconFont}" FontSize="16" Foreground="{Binding IconBrush}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1">
+                                        <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}"/>
+                                        <TextBlock Text="{Binding Where}" FontSize="11.5" Foreground="{StaticResource MutedBrush}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding Where}"/>
+                                        <TextBlock Text="{Binding StateText}" Foreground="{Binding StateBrush}" FontSize="12" Margin="0,7,0,0"
+                                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding StateText}"/>
+                                        <Grid Height="6" Margin="0,7,0,0" Visibility="{Binding BarVisibility}">
+                                            <Border CornerRadius="3" Background="{StaticResource Surface3Brush}"/>
+                                            <ProgressBar Value="{Binding Progress, Mode=OneWay}" Maximum="1" Foreground="{Binding BarBrush}" Background="Transparent"
+                                                         BorderThickness="0" Template="{StaticResource ThinBar}"/>
+                                        </Grid>
+                                        <TextBlock Text="{Binding Nums}" FontSize="11.5" Foreground="#B0B7C6" Margin="0,6,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                                        <Button Style="{StaticResource SmallButton}" Click="RowMain_Click" Tag="{Binding}" Visibility="{Binding MainVisibility}" ToolTip="{Binding MainTip}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{Binding MainIcon}" FontFamily="{StaticResource IconFont}" FontSize="11" VerticalAlignment="Center"/>
+                                                <TextBlock Text="{Binding MainText}" Margin="7,0,0,0" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Style="{StaticResource SmallButton}" Click="RowDelete_Click" Tag="{Binding}" Visibility="{Binding DeleteVisibility}" ToolTip="{Binding DeleteTip}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{Binding DeleteIcon}" FontFamily="{StaticResource IconFont}" FontSize="11" VerticalAlignment="Center"/>
+                                                <TextBlock Text="{Binding DeleteText}" Margin="7,0,0,0" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+            <StackPanel x:Name="EmptyState" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,60">
+                <Grid Width="88" Height="88" HorizontalAlignment="Center">
+                    <Ellipse Fill="{StaticResource AccentBrush}" Opacity="0.15"/>
+                    <Border Width="56" Height="56" CornerRadius="28" Background="{StaticResource Surface2Brush}">
+                        <TextBlock Text="&#xE896;" FontFamily="{StaticResource IconFont}" FontSize="22" Foreground="{StaticResource MutedBrush}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                </Grid>
+                <TextBlock Text="Ainda não há downloads" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,16,0,0"/>
+                <TextBlock Text="Cola links de filmes em cima, verifica-os e manda-os para a TV." Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</UserControl>

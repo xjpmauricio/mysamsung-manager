@@ -23,6 +23,7 @@ public partial class MainWindow : Window
     private readonly DiskThumbs _diskThumbs = new();
     private readonly TvRemote _remote = new();
     private readonly SubtitleUploads _subs = new();
+    private readonly TvDownloads _downloads = new();
     private readonly ManagerServer _server;
     private readonly Preparer _preparer;
     private readonly ObservableCollection<LinkItem> _items = [];
@@ -35,8 +36,9 @@ public partial class MainWindow : Window
         InitializeComponent();
         _store.Load();
         _library.Load();
+        _downloads.Load();
         _preparer = new Preparer(_store);
-        _server = new ManagerServer(_store, _preparer, _library, _diskThumbs, _remote, _subs);
+        _server = new ManagerServer(_store, _preparer, _library, _diskThumbs, _remote, _subs, _downloads);
         Tiles.ItemsSource = _items;
         _store.Changed += () => Dispatcher.BeginInvoke(RefreshTiles);
         // separador "Como na TV": redesenha quando a TV manda o estado ou se muda algo aqui
@@ -45,6 +47,11 @@ public partial class MainWindow : Window
         _library.Changed += () => Dispatcher.BeginInvoke(RefreshFolderPick);
         _store.Changed += () => Dispatcher.BeginInvoke(TvTab.Refresh);
         _diskThumbs.Changed += () => Dispatcher.BeginInvoke(TvTab.Refresh);
+        // separador "Downloads": o estado vem da TV; os pedidos daqui vão para a TV
+        DlTab.Init(_downloads, _library, _server, _settings, (t, s) => ShowToast(t, s), AskConfirm, () => TvAppOpen, OpenTvAppAsync,
+            (id, title) => { _server.RequestPlay(id); ShowToast(TvAppOpen ? $"A abrir na TV: {title}" : $"A abrir a app na TV e o filme: {title}"); if (!TvAppOpen) _ = OpenTvAppAsync(); });
+        _downloads.Changed += () => Dispatcher.BeginInvoke(() => { DlTab.Refresh(); UpdateDlBadge(); });
+        _library.Changed += () => Dispatcher.BeginInvoke(DlTab.RefreshFolders);
         // o leitor da TV no PC: barra no fundo (reserva-lhe o espaço) e leitor em grande
         Player.Init(_remote, TvTab.PlayerLook);
         Player.ShownChanged += shown => PlayerSpace.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
@@ -68,7 +75,7 @@ public partial class MainWindow : Window
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); Toast.Visibility = Visibility.Collapsed; };
-        _statusTimer = new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Normal, (_, _) => { UpdateTvStatus(); TvTab.Tick(); }, Dispatcher);
+        _statusTimer = new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Normal, (_, _) => { UpdateTvStatus(); TvTab.Tick(); DlTab.Tick(); UpdateDlBadge(); _ = ResumeDownloadsOnTvAsync(); }, Dispatcher);
 
         SourceInitialized += (_, _) =>
         {
@@ -102,12 +109,61 @@ public partial class MainWindow : Window
 
     private void View_Changed(object sender, RoutedEventArgs e)
     {
-        if (SendView == null || TvTab == null) return; // ainda a construir a janela
-        bool tv = ViewTv.IsChecked == true;
-        SendView.Visibility = tv ? Visibility.Collapsed : Visibility.Visible;
+        if (SendView == null || TvTab == null || DlTab == null) return; // ainda a construir a janela
+        bool tv = ViewTv.IsChecked == true, dl = ViewDl.IsChecked == true;
+        SendView.Visibility = tv || dl ? Visibility.Collapsed : Visibility.Visible;
         TvTab.Visibility = tv ? Visibility.Visible : Visibility.Collapsed;
+        DlTab.Visibility = dl ? Visibility.Visible : Visibility.Collapsed;
+        if (dl) { DlTab.RefreshFolders(); DlTab.Refresh(); }
         if (tv) { TvTab.Refresh(); TvTab.Focus(); }
         else TvTab.LockFolder(); // sair do separador tranca a pasta com PIN
+    }
+
+    // ================= downloads =================
+
+    /// <summary>Número no separador: downloads por acabar.</summary>
+    private void UpdateDlBadge()
+    {
+        int n = _downloads.View().Count(j => j.Pending);
+        DlBadge.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
+        DlBadgeText.Text = n.ToString();
+    }
+
+    private DateTime _dlWakeTried = DateTime.MinValue;
+    private bool _dlWaking;
+
+    /// <summary>
+    /// A TV ligou (responde na rede) com a app fechada e há downloads por acabar ou pedidos por entregar:
+    /// abre a app para os downloads continuarem. Só com a TV ligada mesmo (não em standby) e no máximo de 2 em 2 min.
+    /// </summary>
+    private async Task ResumeDownloadsOnTvAsync()
+    {
+        if (_dlWaking || !_settings.OpenForDownloads || TvAppOpen || _tv == null) return;
+        if (DateTime.UtcNow - _dlWakeTried < TimeSpan.FromMinutes(2)) return;
+        if (_downloads.PendingCommands == 0 && !_downloads.View().Any(j => j.Pending && j.State != "paused")) return;
+        _dlWaking = true;
+        try
+        {
+            if (!await SamsungRemote.IsOnAsync(_tv.Address, CancellationToken.None)) return;
+            _dlWakeTried = DateTime.UtcNow;
+            Log.Write("downloads: a TV está ligada com a app fechada — abrir a app para continuar os downloads");
+            await OpenTvAppAsync();
+        }
+        catch (Exception ex) { Log.Write("downloads: abrir a app: " + ex.Message); }
+        finally { _dlWaking = false; }
+    }
+
+    /// <summary>Pergunta de confirmação da janela (usada pelos separadores).</summary>
+    private void AskConfirm(string head, string title, string detail, string yes, Action action)
+    {
+        _pendingDelete = null;
+        _confirmAction = action;
+        ConfirmHead.Text = head;
+        ConfirmYesText.Text = yes;
+        ConfirmTitle.Text = title;
+        ConfirmDetail.Text = detail;
+        ConfirmOverlay.Visibility = Visibility.Visible;
+        ConfirmNo.Focus();
     }
 
     // ================= TV =================

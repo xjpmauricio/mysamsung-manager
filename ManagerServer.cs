@@ -19,6 +19,7 @@ namespace MySamsungManager;
 ///   GET  /api/tvinfo?...               → espaço da TV e da pen USB
 ///   GET  /api/log?m=                   → mensagens de diagnóstico da app da TV
 ///   POST /api/player                   → estado do leitor da TV (~0,5 s com ele aberto) → comandos do PC (ver TvRemote)
+///   POST /api/downloads                → estado dos downloads feitos pela TV → comandos do PC (ver TvDownloads)
 ///   POST /api/library                  → estado da app da TV: pastas da pen, vídeos, o que está a dar (ver TvLibrary)
 ///   POST /api/diskbytes?id=&amp;off=          → bocado (base64) de um filme do disco da TV, para fazer a imagem (ver DiskThumbs)
 ///   GET  /diskthumbs/{id}.jpg          → imagem de um filme do disco, feita pelo PC
@@ -35,12 +36,14 @@ public sealed partial class ManagerServer : IDisposable
     private readonly DiskThumbs _disk;
     private readonly TvRemote _remote;
     private readonly SubtitleUploads _subs;
+    private readonly TvDownloads _downloads;
     private readonly CancellationTokenSource _cts = new();
     private TcpListener? _listener;
     private long _lastTvTicks;
 
-    public ManagerServer(LinkStore store, Preparer preparer, TvLibrary library, DiskThumbs disk, TvRemote remote, SubtitleUploads subs)
+    public ManagerServer(LinkStore store, Preparer preparer, TvLibrary library, DiskThumbs disk, TvRemote remote, SubtitleUploads subs, TvDownloads downloads)
     {
+        _downloads = downloads;
         _subs = subs;
         _remote = remote;
         _disk = disk;
@@ -127,6 +130,14 @@ public sealed partial class ManagerServer : IDisposable
                     var cmds = activeTv ? _remote.Receive(reqBody) : [];
                     // + o pedido de "play" (outro vídeo escolhido no PC abre logo, sem esperar pela lista)
                     var body = JsonSerializer.Serialize(new { cmds, play = activeTv ? PlayRequest() : null });
+                    await SendAsync(s, 200, "application/json; charset=utf-8", body);
+                    return;
+                }
+
+                if (method == "POST" && path == "/api/downloads")
+                {
+                    // só a TV que o PC segue (a da drive) manda nos downloads e recebe os comandos
+                    var body = activeTv ? _downloads.Receive(reqBody) : "{\"cmds\":[]}";
                     await SendAsync(s, 200, "application/json; charset=utf-8", body);
                     return;
                 }

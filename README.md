@@ -39,6 +39,20 @@ App do PC (WPF / .NET 8) que gere a app [mysamsung](https://github.com/xjpmauric
   Com o leitor aberto, a TV troca estado e botões com o PC de ~0,5 em 0,5 s (`POST /api/player`, `TvRemote.cs`).
 - **Limpar lista** em *Vídeos enviados*: os que já estão na TV saem só desta lista (continuam na TV e em *Como na TV*);
   os que falharam saem; os que estão a caminho ficam.
+- Separador **Downloads** (barra de título): cola vários links de filmes (um por linha) → *Verificar links* (tipo pelo
+  conteúdo, tamanho, duração; páginas web, .m3u8 e links sem tamanho são recusados) → escolhe a **pasta na TV** →
+  *Descarregar na TV*. **Quem descarrega é a TV**, diretamente para o disco USB (o PC pode ficar desligado); o PC só
+  verifica os links, confirma o espaço livre no disco da TV (contando com os downloads já na fila) e mostra o estado.
+  - Por download: barra, "x de y · %", velocidade, tempo que falta, parte atual; Pausar / Retomar / Tentar outra vez /
+    Apagar (com confirmação, apaga o que já veio); *Pausar todos*, *Retomar todos*, *Limpar concluídos*.
+  - MKV com mais de 2 GB (a TV não grava ficheiros maiores): o PC lê só o cabeçalho e o índice do link (HTTP Range) e
+    planeia partes de ≤1,9 GB cortadas em keyframes (`MkvSplitter.cs`); cada parte leva um cabeçalho e um índice novos
+    (`Filme.pt01.mkv`, `Filme.pt02.mkv`… + `Filme.mysamsung-parts.json`) e a TV mostra-o como um filme só.
+  - Comandos do PC com seq (`TvDownloads.cs`, guardados em `%APPDATA%\MySamsungManager\downloads.json`): com a app da TV
+    fechada ficam à espera. Opção *Abrir a app na TV para continuar*: quando a TV liga (PowerState "on", nunca em standby)
+    e há downloads por acabar, o PC abre a app.
+  - `POST /api/downloads` — a TV manda o estado (`ack`, espaço livre, downloads) e recebe os comandos (`cmds`).
+  - Teste sem um filme de vários GB: a variável de ambiente `MYSAMSUNG_DL_PART_MB` (≥30) baixa o tamanho das partes.
 - Abre a app na TV pela API remota da Samsung (da 1.ª vez a TV pede "Permitir").
 ## Compilar
 

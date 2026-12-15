@@ -32,6 +32,24 @@ public static partial class SamsungRemote
         catch { return false; }
     }
 
+    /// <summary>
+    /// A TV está ligada mesmo (ecrã aceso)? Em standby a API ainda responde mas diz PowerState "standby";
+    /// TVs sem esse campo (modelos antigos, como a de 2018) só respondem quando estão ligadas.
+    /// </summary>
+    public static async Task<bool> IsOnAsync(IPAddress tv, CancellationToken ct)
+    {
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(3));
+            var json = await Http.GetStringAsync($"http://{tv}:8001/api/v2/", cts.Token);
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("device", out var d)) return false;
+            return !d.TryGetProperty("PowerState", out var p) || string.Equals(p.GetString(), "on", StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
     /// <param name="onWaitingForUser">Chamado (thread de fundo) se a TV estiver a pedir autorização.</param>
     public static Task<Result> OpenBrowserAsync(IPAddress tv, string url, string? token, Action? onWaitingForUser, CancellationToken ct) =>
         LaunchAsync(tv, "org.tizen.browser", "NATIVE_LAUNCH", url, token, onWaitingForUser, ct);
