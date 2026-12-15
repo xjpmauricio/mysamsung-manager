@@ -41,8 +41,14 @@ App do PC (WPF / .NET 8) que gere a app [mysamsung](https://github.com/xjpmauric
   os que falharam saem; os que estão a caminho ficam.
 - Separador **Downloads** (barra de título): cola vários links de filmes (um por linha) → *Verificar links* (tipo pelo
   conteúdo, tamanho, duração; páginas web, .m3u8 e links sem tamanho são recusados) → escolhe a **pasta na TV** →
-  *Descarregar na TV*. **Quem descarrega é a TV**, diretamente para o disco USB (o PC pode ficar desligado); o PC só
-  verifica os links, confirma o espaço livre no disco da TV (contando com os downloads já na fila) e mostra o estado.
+  *Descarregar*. **Quem descarrega** escolhe-se por link (*Quem descarrega: TV · PC* para os links novos; cada link
+  verificado tem o seu botão TV ⇄ PC; por omissão a TV):
+  - **TV**: a TV descarrega diretamente para o disco USB (o PC pode ficar desligado); o PC só verifica os links e mostra o estado.
+  - **PC** (`PcDownloads.cs`): o PC descarrega para `%LOCALAPPDATA%\MySamsungManager\downloads` (retoma de onde ia depois de
+    faltar a rede ou de fechar o Manager; confirma o espaço no disco do PC), verifica o filme e passa-o para a TV, que o
+    copia do PC (`GET /dl/{id}.{ext}`, com Range) para a pasta escolhida — num só ficheiro até 2 GB, em partes acima disso
+    (vê-se como um filme só). Quando a TV o tem, a cópia do PC é apagada. O Manager tem de estar aberto.
+  - Em ambos, o PC confirma o espaço livre no disco da TV (contando com os downloads já na fila).
   - Por download: barra, "x de y · %", velocidade, tempo que falta, parte atual; Pausar / Retomar / Tentar outra vez /
     Apagar (com confirmação, apaga o que já veio); *Pausar todos*, *Retomar todos*, *Limpar concluídos*.
   - MKV com mais de 2 GB (a TV não grava ficheiros maiores): o PC lê só o cabeçalho e o índice do link (HTTP Range) e
@@ -51,7 +57,8 @@ App do PC (WPF / .NET 8) que gere a app [mysamsung](https://github.com/xjpmauric
   - Comandos do PC com seq (`TvDownloads.cs`, guardados em `%APPDATA%\MySamsungManager\downloads.json`): com a app da TV
     fechada ficam à espera. Opção *Abrir a app na TV para continuar*: quando a TV liga (PowerState "on", nunca em standby)
     e há downloads por acabar, o PC abre a app.
-  - `POST /api/downloads` — a TV manda o estado (`ack`, espaço livre, downloads) e recebe os comandos (`cmds`).
+  - `POST /api/downloads` — a TV manda o estado (`ack`, espaço livre, downloads, botões carregados lá para downloads do PC
+    em `pcCmds`) e recebe os comandos (`cmds`) e o estado dos downloads do PC (`pc`).
   - Teste sem um filme de vários GB: a variável de ambiente `MYSAMSUNG_DL_PART_MB` (≥30) baixa o tamanho das partes.
 - Abre a app na TV pela API remota da Samsung (da 1.ª vez a TV pede "Permitir").
 ## Compilar

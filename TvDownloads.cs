@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -8,14 +8,19 @@ namespace MySamsungManager;
 /// <summary>Um download como a TV o conta (POST /api/downloads).</summary>
 public sealed record DlJob(string Id, string Title, string File, string Ext, string? Folder, string? FolderName, long Size, long Total, long Got,
     string State, string? Error = null, long Speed = 0, int Parts = 1, int PartsDone = 0, long Added = 0, long? DoneAt = null,
-    string? Final = null, string? MovieId = null, int? RetryIn = null)
+    string? Final = null, string? MovieId = null, int? RetryIn = null, string? Origin = null, string? Where = null)
 {
+    /// <summary>Download feito pelo PC (ainda no PC: Where = "pc"; já a passar para a TV: Origin = "pc").</summary>
+    [JsonIgnore] public bool OnPc => Where == "pc";
     /// <summary>Ainda vai ocupar espaço no disco (não acabou nem falhou).</summary>
     [JsonIgnore] public bool Pending => State is not ("done" or "failed");
 }
 
 /// <summary>Estado dos downloads que a app da TV manda, com o espaço livre no disco.</summary>
-public sealed record DlState(long Ack, string? Drive, long? Free, List<DlJob> Jobs);
+public sealed record DlState(long Ack, string? Drive, long? Free, List<DlJob> Jobs, List<PcCmd>? PcCmds = null);
+
+/// <summary>Comando carregado na TV para um download feito pelo PC (pause · resume · retry · delete · pauseall · resumeall).</summary>
+public sealed record PcCmd(string A, string? Id = null);
 
 /// <summary>Comando do PC para a TV: add · pause · resume · retry · delete · pauseall · resumeall · clear.</summary>
 public sealed record DlCmd(long Seq, string A, string? Id = null, JsonNode? Job = null)
@@ -39,12 +44,18 @@ public sealed class TvDownloads
     };
 
     private readonly object _gate = new();
+    private static readonly object SaveGate = new();
     private DlState? _state;
     private List<DlCmd> _cmds = [];
     private long _lastSeq;
 
     /// <summary>Estado ou comandos mudaram (thread de quem mudou).</summary>
     public event Action? Changed;
+
+    /// <summary>Os downloads feitos pelo PC, para a TV os mostrar (vai na resposta a cada POST da TV).</summary>
+    public Func<List<DlJob>>? PcJobs { get; set; }
+    /// <summary>A TV carregou num botão de um download feito pelo PC.</summary>
+    public Action<PcCmd>? PcCommand { get; set; }
 
     /// <summary>Quando a TV mandou o estado pela última vez (nesta sessão).</summary>
     public DateTime ReceivedUtc { get; private set; }
@@ -78,8 +89,12 @@ public sealed class TvDownloads
         {
             Saved s;
             lock (_gate) s = new Saved(_state, [.. _cmds], _lastSeq, LastKnownUtc);
-            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(s, Json));
+            // uma gravação de cada vez (o servidor, o motor e a janela gravam de threads diferentes)
+            lock (SaveGate)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+                File.WriteAllText(FilePath, JsonSerializer.Serialize(s, Json));
+            }
         }
         catch (Exception ex) { Log.Write("downloads: " + ex.Message); }
     }
@@ -94,6 +109,10 @@ public sealed class TvDownloads
         catch (Exception ex) { Log.Write("downloads: estado inválido: " + ex.Message); }
         bool changed = false;
         object[] cmds;
+        // botões carregados na TV para downloads do PC: aplicam-se já, e não fazem parte do estado guardado
+        if (st?.PcCmds is { Count: > 0 } pcc)
+            foreach (var c in pcc) try { PcCommand?.Invoke(c); } catch (Exception ex) { Log.Write("downloads: comando da TV: " + ex.Message); }
+        if (st != null) st = st with { PcCmds = null };
         lock (_gate)
         {
             if (st != null)
@@ -114,7 +133,7 @@ public sealed class TvDownloads
             if (StateSig(st) != _savedSig) { _savedSig = StateSig(st); Save(); }
             Changed?.Invoke();
         }
-        return JsonSerializer.Serialize(new { cmds }, Json);
+        return JsonSerializer.Serialize(new { cmds, pc = PcJobs?.Invoke() ?? [] }, Json);
     }
 
     private string _savedSig = "";
@@ -143,14 +162,17 @@ public sealed class TvDownloads
     }
 
     /// <summary>Um link verificado → comando "add" (com as partes, se for um MKV grande).</summary>
-    public string Add(DownloadPlan p, string? folderId, string? folderName)
+    /// <param name="id">Para um download feito pelo PC: o mesmo id (o PC passa-o à TV quando acaba).</param>
+    /// <param name="origin">"pc": a TV copia-o do PC (não da internet).</param>
+    public string Add(DownloadPlan p, string? folderId, string? folderName, string? id = null, string? origin = null)
     {
-        var id = Guid.NewGuid().ToString("N")[..12];
+        id ??= Guid.NewGuid().ToString("N")[..12];
         var job = new JsonObject
         {
             ["id"] = id, ["url"] = p.Url, ["title"] = p.Title, ["file"] = p.FileName, ["ext"] = p.Ext, ["container"] = p.Container,
             ["size"] = p.Size, ["dur"] = Math.Round(p.DurationSec, 3), ["folder"] = folderId, ["folderName"] = folderName,
         };
+        if (origin != null) job["origin"] = origin;
         if (p.Parts is { Count: > 0 } parts)
             job["parts"] = new JsonArray(parts.Select(x => (JsonNode)new JsonObject
             {
@@ -186,7 +208,7 @@ public sealed class TvDownloads
                         int parts = o["parts"] is JsonArray pa ? pa.Count : 1;
                         jobs.Add(new DlJob(c.Id!, o["title"]?.GetValue<string>() ?? "Filme", o["file"]?.GetValue<string>() ?? "", o["ext"]?.GetValue<string>() ?? "",
                             o["folder"]?.GetValue<string?>(), o["folderName"]?.GetValue<string?>(), size, size, 0, "sending", Parts: parts,
-                            Added: new DateTimeOffset(c.Utc).ToUnixTimeMilliseconds()));
+                            Added: new DateTimeOffset(c.Utc).ToUnixTimeMilliseconds(), Origin: o["origin"]?.GetValue<string?>()));
                         break;
                     case "pause" when i >= 0 && jobs[i].Pending: jobs[i] = jobs[i] with { State = "paused", Speed = 0 }; break;
                     case "resume" when i >= 0 && jobs[i].State == "paused": jobs[i] = jobs[i] with { State = "queued" }; break;

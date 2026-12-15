@@ -19,6 +19,7 @@ namespace MySamsungManager;
 ///   GET  /api/tvinfo?...               → espaço da TV e da pen USB
 ///   GET  /api/log?m=                   → mensagens de diagnóstico da app da TV
 ///   POST /api/player                   → estado do leitor da TV (~0,5 s com ele aberto) → comandos do PC (ver TvRemote)
+///   GET  /dl/{id}.{ext}                → filme descarregado pelo PC, para a TV copiar (suporta Range; ver PcDownloads)
 ///   POST /api/downloads                → estado dos downloads feitos pela TV → comandos do PC (ver TvDownloads)
 ///   POST /api/library                  → estado da app da TV: pastas da pen, vídeos, o que está a dar (ver TvLibrary)
 ///   POST /api/diskbytes?id=&amp;off=          → bocado (base64) de um filme do disco da TV, para fazer a imagem (ver DiskThumbs)
@@ -37,12 +38,14 @@ public sealed partial class ManagerServer : IDisposable
     private readonly TvRemote _remote;
     private readonly SubtitleUploads _subs;
     private readonly TvDownloads _downloads;
+    private readonly PcDownloads _pcDownloads;
     private readonly CancellationTokenSource _cts = new();
     private TcpListener? _listener;
     private long _lastTvTicks;
 
-    public ManagerServer(LinkStore store, Preparer preparer, TvLibrary library, DiskThumbs disk, TvRemote remote, SubtitleUploads subs, TvDownloads downloads)
+    public ManagerServer(LinkStore store, Preparer preparer, TvLibrary library, DiskThumbs disk, TvRemote remote, SubtitleUploads subs, TvDownloads downloads, PcDownloads pcDownloads)
     {
+        _pcDownloads = pcDownloads;
         _downloads = downloads;
         _subs = subs;
         _remote = remote;
@@ -192,6 +195,17 @@ public sealed partial class ManagerServer : IDisposable
                     return;
                 }
 
+                var dl = DlRx().Match(path);
+                if (dl.Success && method is "GET" or "HEAD")
+                {
+                    var f = _pcDownloads.FileFor(dl.Groups[1].Value, dl.Groups[2].Value);
+                    Log.Write($"download do PC {method} {path} {headers.GetValueOrDefault("range")}");
+                    if (f == null) { await SendAsync(s, 404, "text/plain", "não encontrado"); return; }
+                    try { await ServePathAsync(s, method, f, "video/" + (dl.Groups[2].Value == "mp4" ? "mp4" : "x-matroska"), Path.GetFileName(f), headers.GetValueOrDefault("range"), ct); }
+                    catch (Exception ex) { Log.Write($"download do PC {path}: ligação terminou ({ex.GetType().Name}: {ex.Message})"); }
+                    return;
+                }
+
                 var file = FileRx().Match(path);
                 if (file.Success && method is "GET" or "HEAD")
                 {
@@ -296,6 +310,12 @@ public sealed partial class ManagerServer : IDisposable
         else if (link != null && suffix.StartsWith(".p")) { path = Path.Combine(Preparer.FilesDir, id + suffix); type = "video/x-matroska"; }
         else if (link != null && suffix == "." + link.Ext) { path = Preparer.FileFor(link); if (link.Ext != "mp4") type = "video/x-matroska"; }
         if (path == null || !File.Exists(path)) { await SendAsync(s, 404, "text/plain", "ainda não está pronto"); return; }
+        await ServePathAsync(s, method, path, type, id + suffix, range, ct);
+    }
+
+    /// <summary>Um ficheiro do PC, inteiro ou um bocado ("Range: bytes=N-M").</summary>
+    private async Task ServePathAsync(NetworkStream s, string method, string path, string type, string name, string? range, CancellationToken ct)
+    {
         await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 20, true);
         long len = fs.Length, start = 0, end = len - 1;
         bool partial = false;
@@ -314,7 +334,7 @@ public sealed partial class ManagerServer : IDisposable
           .Append($"Content-Length: {count}\r\n")
           .Append("Accept-Ranges: bytes\r\n");
         if (partial) sb.Append($"Content-Range: bytes {start}-{end}/{len}\r\n");
-        sb.Append($"Content-Disposition: attachment; filename=\"{id}{suffix}\"\r\n")
+        sb.Append($"Content-Disposition: attachment; filename=\"{name}\"\r\n")
           .Append("Access-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n");
         await s.WriteAsync(Encoding.ASCII.GetBytes(sb.ToString()), ct);
         if (method == "HEAD") return;
@@ -329,7 +349,7 @@ public sealed partial class ManagerServer : IDisposable
             await s.WriteAsync(buf.AsMemory(0, n), ct);
             left -= n;
         }
-        Log.Write($"ficheiro {id}: enviados {(count - left) / 1048576.0:0} MB de {count / 1048576.0:0} MB (início {start})");
+        Log.Write($"ficheiro {name}: enviados {(count - left) / 1048576.0:0} MB de {count / 1048576.0:0} MB (início {start})");
     }
 
     private static async Task SendAsync(NetworkStream s, int code, string type, string body)
@@ -398,6 +418,7 @@ public sealed partial class ManagerServer : IDisposable
     [GeneratedRegex(@"^/api/links/([A-Za-z0-9]{1,32})(?:/delete)?$")] private static partial Regex DeleteRx();
     [GeneratedRegex(@"^/files/([A-Za-z0-9]{1,32})(\.s\d{1,2}\.srt|\.p\d{2}\.mkv|\.mp4|\.mkv|\.m4v|\.mov)$")] private static partial Regex FileRx();
     [GeneratedRegex(@"bytes=(\d+)-(\d*)")] private static partial Regex RangeRx();
+    [GeneratedRegex(@"^/dl/([A-Za-z0-9]{1,32})\.(mkv|webm|mp4|ts|avi)$")] private static partial Regex DlRx();
     [GeneratedRegex(@"^/thumbs/([A-Za-z0-9]{1,32})\.jpg$")] private static partial Regex ThumbRx();
     [GeneratedRegex(@"^/diskthumbs/([A-Za-z0-9]{1,32})\.jpg$")] private static partial Regex DiskThumbRx();
     [GeneratedRegex(@"^/subs/([A-Za-z0-9]{1,32})\.srt$")] private static partial Regex SubsRx();

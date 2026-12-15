@@ -24,6 +24,7 @@ public partial class MainWindow : Window
     private readonly TvRemote _remote = new();
     private readonly SubtitleUploads _subs = new();
     private readonly TvDownloads _downloads = new();
+    private readonly PcDownloads _pcDownloads;
     private readonly ManagerServer _server;
     private readonly Preparer _preparer;
     private readonly ObservableCollection<LinkItem> _items = [];
@@ -37,8 +38,13 @@ public partial class MainWindow : Window
         _store.Load();
         _library.Load();
         _downloads.Load();
+        // downloads feitos pelo PC: no fim passam para a TV, que os copia deste PC
+        _pcDownloads = new PcDownloads(_downloads, () => ServerUrl);
+        _pcDownloads.Load();
+        _downloads.PcJobs = _pcDownloads.View;
+        _downloads.PcCommand = _pcDownloads.Command;
         _preparer = new Preparer(_store);
-        _server = new ManagerServer(_store, _preparer, _library, _diskThumbs, _remote, _subs, _downloads);
+        _server = new ManagerServer(_store, _preparer, _library, _diskThumbs, _remote, _subs, _downloads, _pcDownloads);
         Tiles.ItemsSource = _items;
         _store.Changed += () => Dispatcher.BeginInvoke(RefreshTiles);
         // separador "Como na TV": redesenha quando a TV manda o estado ou se muda algo aqui
@@ -48,9 +54,11 @@ public partial class MainWindow : Window
         _store.Changed += () => Dispatcher.BeginInvoke(TvTab.Refresh);
         _diskThumbs.Changed += () => Dispatcher.BeginInvoke(TvTab.Refresh);
         // separador "Downloads": o estado vem da TV; os pedidos daqui vão para a TV
-        DlTab.Init(_downloads, _library, _server, _settings, (t, s) => ShowToast(t, s), AskConfirm, () => TvAppOpen, OpenTvAppAsync,
+        DlTab.Init(_downloads, _pcDownloads, _library, _server, _settings, (t, s) => ShowToast(t, s), AskConfirm, () => TvAppOpen, OpenTvAppAsync,
             (id, title) => { _server.RequestPlay(id); ShowToast(TvAppOpen ? $"A abrir na TV: {title}" : $"A abrir a app na TV e o filme: {title}"); if (!TvAppOpen) _ = OpenTvAppAsync(); });
         _downloads.Changed += () => Dispatcher.BeginInvoke(() => { DlTab.Refresh(); UpdateDlBadge(); });
+        _pcDownloads.Changed += () => Dispatcher.BeginInvoke(() => { DlTab.Refresh(); UpdateDlBadge(); });
+        _pcDownloads.Start();
         _library.Changed += () => Dispatcher.BeginInvoke(DlTab.RefreshFolders);
         // o leitor da TV no PC: barra no fundo (reserva-lhe o espaço) e leitor em grande
         Player.Init(_remote, TvTab.PlayerLook);
@@ -102,7 +110,7 @@ public partial class MainWindow : Window
             if (startFiles.Count > 0) { _autoSendPicked = cmd.Contains("--send"); AddPicked(startFiles); }
             await FindTvAsync();
         };
-        Closed += (_, _) => { _server.Dispose(); _preparer.Dispose(); };
+        Closed += (_, _) => { _pcDownloads.Stop(); _server.Dispose(); _preparer.Dispose(); };
     }
 
     // ================= separadores =================
@@ -124,7 +132,7 @@ public partial class MainWindow : Window
     /// <summary>Número no separador: downloads por acabar.</summary>
     private void UpdateDlBadge()
     {
-        int n = _downloads.View().Count(j => j.Pending);
+        int n = _downloads.View().Count(j => j.Pending) + _pcDownloads.View().Count(j => j.Pending);
         DlBadge.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
         DlBadgeText.Text = n.ToString();
     }
@@ -140,7 +148,7 @@ public partial class MainWindow : Window
     {
         if (_dlWaking || !_settings.OpenForDownloads || TvAppOpen || _tv == null) return;
         if (DateTime.UtcNow - _dlWakeTried < TimeSpan.FromMinutes(2)) return;
-        if (_downloads.PendingCommands == 0 && !_downloads.View().Any(j => j.Pending && j.State != "paused")) return;
+        if (_downloads.PendingCommands == 0 && !_pcDownloads.WaitingForTv && !_downloads.View().Any(j => j.Pending && j.State != "paused")) return;
         _dlWaking = true;
         try
         {

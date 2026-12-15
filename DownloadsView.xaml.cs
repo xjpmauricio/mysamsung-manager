@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows;
@@ -17,8 +17,14 @@ public abstract class Notifier : INotifyPropertyChanged
 }
 
 /// <summary>Um link colado, a ser verificado (ou já verificado) antes de ir para a TV.</summary>
-public sealed class DlCandidate(Uri url) : Notifier
+public sealed class DlCandidate(Uri url, bool onPc) : Notifier
 {
+    /// <summary>Quem descarrega: o PC (true) ou a TV (false, por omissão).</summary>
+    public bool OnPc { get; private set; } = onPc;
+    public string WhoText => OnPc ? "No PC" : "Na TV";
+    public string WhoIcon => OnPc ? "\uE7F8" : "\uE7F4";
+    public void ToggleWho() { OnPc = !OnPc; RaiseAll(); }
+
     private static readonly Brush Muted = new SolidColorBrush(Color.FromRgb(0x8A, 0x93, 0xA6));
     private static readonly Brush Bad = new SolidColorBrush(Color.FromRgb(0xFF, 0x8A, 0x8A));
     private static readonly Brush Good = new SolidColorBrush(Color.FromRgb(0xB0, 0xB7, 0xC6));
@@ -35,7 +41,8 @@ public sealed class DlCandidate(Uri url) : Notifier
     public string SizeText => Plan != null ? LinkItem.FormatSize(Plan.Size) : "";
     public string Detail => Checking ? "A verificar o link…"
         : Error ?? SpaceError ?? (Plan!.Describe + " · " + Uri.Host.Replace("www.", "")
-            + (Plan.Parts is { Count: > 1 } p ? $" · fica em {p.Count} partes no disco (a TV não grava ficheiros com mais de 2 GB) — vê-se como um filme só" : ""));
+            + (OnPc ? " · o PC descarrega e no fim passa para a TV" + (Plan.Size > MkvSplitter.MaxPartBytes ? " em partes (a TV não grava ficheiros com mais de 2 GB) — vê-se como um filme só" : " num só ficheiro")
+                    : Plan.Parts is { Count: > 1 } p ? $" · fica em {p.Count} partes no disco (a TV não grava ficheiros com mais de 2 GB) — vê-se como um filme só" : ""));
     public Brush DetailBrush => Checking ? Muted : Error != null || SpaceError != null ? Bad : Good;
 
     public void SetResult(DownloadPlan? plan, string? error) { Plan = plan; Error = error; Checking = false; RaiseAll(); }
@@ -66,7 +73,8 @@ public sealed class DlRow(DlJob job) : Notifier
     }
 
     public string Title => Job.Title;
-    public string Where => (Job.FolderName is { } f ? $"Pasta «{f}»" : "Início") + " · " + (Job.Final ?? Job.File + "." + Job.Ext)
+    public string Where => (Job.OnPc || Job.Origin == "pc" ? "Descarregado pelo PC · " : "Descarregado pela TV · ")
+                           + (Job.FolderName is { } f ? $"Pasta «{f}»" : "Início") + " · " + (Job.Final ?? Job.File + "." + Job.Ext)
                            + (Job.Parts > 1 ? $" · {Job.Parts} partes" : "");
 
     public string Icon => Job.State switch { "done" => "", "failed" or "nospace" => "", "paused" => "", "waiting" => "", _ => "" };
@@ -77,6 +85,20 @@ public sealed class DlRow(DlJob job) : Notifier
         get
         {
             string part = Job.Parts > 1 ? $" · parte {Math.Min(Job.Parts, Job.PartsDone + 1)} de {Job.Parts}" : "";
+            if (Job.OnPc)
+                return Job.State switch
+                {
+                    "queued" => "Na fila do PC",
+                    "active" => "A descarregar no PC",
+                    "paused" => "Em pausa (no PC)",
+                    "waiting" => (Job.Error ?? "À espera") + (Job.RetryIn is int rr ? $" · {rr} s" : ""),
+                    "nospace" => (Job.Error ?? "Sem espaço no disco do PC") + (Job.RetryIn is int rn ? $" · tenta outra vez em {rn} s" : ""),
+                    "verifying" => "A verificar o filme no PC…",
+                    "ready" => Job.Error ?? "Descarregado — a passar para a TV",
+                    "failed" => "Falhou: " + (Job.Error ?? "erro"),
+                    _ => Job.State,
+                };
+            if (Job.Origin == "pc" && Job.State == "active") part = " · a copiar do PC para a TV" + part;
             string s = Job.State switch
             {
                 "sending" => "À espera da TV — é entregue quando a app mysamsung abrir na TV",
@@ -90,19 +112,21 @@ public sealed class DlRow(DlJob job) : Notifier
                 "failed" => "Falhou: " + (Job.Error ?? "erro"),
                 _ => Job.State,
             };
-            if (Stale && Job.State is "active" or "queued" or "verifying" or "waiting")
+            if (TvOff && Job.State is "active" or "queued" or "verifying" or "waiting")
                 s = $"TV desligada ou app fechada — continua quando a app abrir (último estado às {LastKnown.ToLocalTime():HH:mm})";
             return s;
         }
     }
-    public Brush StateBrush => Stale && Job.Pending ? Warn : Job.State switch
+    public Brush StateBrush => TvOff && Job.Pending ? Warn : Job.State switch
     {
         "done" => Ok, "failed" or "nospace" => Bad, "paused" or "waiting" or "sending" => Warn, _ => Text,
     };
+    /// <summary>Downloads do PC não dependem da TV estar ligada.</summary>
+    private bool TvOff => Stale && !Job.OnPc;
 
     public double Progress => Job.Total > 0 ? Math.Min(1, (double)Job.Got / Job.Total) : 0;
     public Visibility BarVisibility => Job.State == "done" ? Visibility.Collapsed : Visibility.Visible;
-    public Brush BarBrush => Job.State is "paused" or "waiting" or "failed" or "nospace" || Stale ? Paused : Accent;
+    public Brush BarBrush => Job.State is "paused" or "waiting" or "failed" or "nospace" || TvOff ? Paused : Accent;
 
     public string Nums
     {
@@ -110,7 +134,7 @@ public sealed class DlRow(DlJob job) : Notifier
         {
             if (Job.State == "done") return LinkItem.FormatSize(Job.Total);
             var s = $"{LinkItem.FormatSize(Math.Min(Job.Got, Job.Total))} de {LinkItem.FormatSize(Job.Total)} · {Math.Floor(Progress * 100):0}%";
-            if (Job.State == "active" && Job.Speed > 0 && !Stale)
+            if (Job.State == "active" && Job.Speed > 0 && !TvOff)
                 s += $" · {FormatSpeed(Job.Speed)} · {FormatEta((Job.Total - Job.Got) / (double)Job.Speed)}";
             return s;
         }
@@ -128,7 +152,7 @@ public sealed class DlRow(DlJob job) : Notifier
     // botão principal: pausar · retomar · tentar outra vez · ver na TV
     public string MainAction => Job.State switch
     {
-        "paused" => "resume", "failed" => "retry", "done" => "play", "verifying" or "sending" => "", _ => "pause",
+        "paused" => "resume", "failed" => "retry", "done" => "play", "verifying" or "sending" or "ready" => "", _ => "pause",
     };
     public string MainText => MainAction switch { "resume" => "Retomar", "retry" => "Tentar outra vez", "play" => "Ver na TV", _ => "Pausar" };
     public string MainIcon => MainAction switch { "resume" => "", "retry" => "", "play" => "", _ => "" };
@@ -141,12 +165,13 @@ public sealed class DlRow(DlJob job) : Notifier
     public string DeleteText => Job.State == "done" ? "Tirar da lista" : "Apagar";
     public string DeleteIcon => Job.State == "done" ? "" : "";
     public string DeleteTip => Job.State == "done" ? "Tira da lista (o filme fica no disco da TV)" : "Pára o download e apaga do disco o que já veio";
-    public Visibility DeleteVisibility => Job.State == "verifying" ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility DeleteVisibility => Job.State is "verifying" or "ready" ? Visibility.Collapsed : Visibility.Visible;
 }
 
 public partial class DownloadsView : UserControl
 {
     private TvDownloads _dl = null!;
+    private PcDownloads _pc = null!;
     private TvLibrary _lib = null!;
     private ManagerServer _server = null!;
     private AppSettings _settings = null!;
@@ -169,10 +194,10 @@ public partial class DownloadsView : UserControl
 
     /// <param name="confirm">(título, nome, detalhe, texto do botão, ação) — a confirmação da janela</param>
     /// <param name="play">(id do filme na TV, título) — abre o filme na TV</param>
-    public void Init(TvDownloads dl, TvLibrary lib, ManagerServer server, AppSettings settings, Action<string, int> toast,
+    public void Init(TvDownloads dl, PcDownloads pc, TvLibrary lib, ManagerServer server, AppSettings settings, Action<string, int> toast,
         Action<string, string, string, string, Action> confirm, Func<bool> tvAppOpen, Func<Task> openTvApp, Action<string, string> play)
     {
-        _dl = dl; _lib = lib; _server = server; _settings = settings; _toast = toast; _confirm = confirm;
+        _dl = dl; _pc = pc; _lib = lib; _server = server; _settings = settings; _toast = toast; _confirm = confirm;
         _tvAppOpen = tvAppOpen; _openTvApp = openTvApp; _play = play;
         AutoOpenToggle.IsChecked = settings.OpenForDownloads;
         RefreshFolders();
@@ -197,7 +222,7 @@ public partial class DownloadsView : UserControl
         foreach (var u in urls)
         {
             if (_cands.Any(c => c.Url == u.ToString())) { dup++; continue; }
-            var c = new DlCandidate(u);
+            var c = new DlCandidate(u, WhoPc.IsChecked == true);
             _cands.Add(c);
             _ = ProbeAsync(c);
         }
@@ -225,6 +250,11 @@ public partial class DownloadsView : UserControl
         UpdateCandidates();
     }
 
+    private void CandWho_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is DlCandidate c) { c.ToggleWho(); UpdateCandidates(); }
+    }
+
     private void CandRemove_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is DlCandidate c) { _cands.Remove(c); UpdateCandidates(); }
@@ -233,7 +263,7 @@ public partial class DownloadsView : UserControl
     /// <summary>Espaço livre no disco da TV (o que a TV disse por último).</summary>
     private long? Free => _dl.Free ?? (_server.UsbStorage is var (_, f) ? f : null);
     /// <summary>O que os downloads por acabar ainda vão ocupar.</summary>
-    private long Reserved => _dl.View().Where(j => j.Pending).Sum(j => Math.Max(0, j.Total - j.Got));
+    private long Reserved => _dl.View().Where(j => j.Pending).Sum(j => Math.Max(0, j.Total - j.Got)) + _pc.ReservedOnTv;
 
     /// <summary>Espaço: cada link tem de caber, contando com os que estão antes dele e com os downloads por acabar.</summary>
     private void UpdateCandidates()
@@ -243,14 +273,18 @@ public partial class DownloadsView : UserControl
         if (!any) return;
         const long margin = 200L << 20;
         long? free = Free;
-        long reserved = Reserved, sum = 0;
+        long reserved = Reserved, sum = 0, pcSum = 0;
+        long pcFree = 0;
+        try { System.IO.Directory.CreateDirectory(PcDownloads.Dir); pcFree = new System.IO.DriveInfo(System.IO.Path.GetPathRoot(PcDownloads.Dir)!).AvailableFreeSpace; } catch { }
         int checking = _cands.Count(c => c.Checking), ok = 0, bad = 0;
         foreach (var c in _cands)
         {
             if (c.Plan == null) { c.SetSpaceError(null); continue; }
             if (free is long fr && reserved + sum + c.Plan.Size + margin > fr)
                 c.SetSpaceError($"Não cabe no disco da TV: precisa de {LinkItem.FormatSize(c.Plan.Size)}, ficam livres {LinkItem.FormatSize(Math.Max(0, fr - reserved - sum - margin))}");
-            else { c.SetSpaceError(null); sum += c.Plan.Size; ok++; }
+            else if (c.OnPc && pcSum + c.Plan.Size + margin > pcFree)
+                c.SetSpaceError($"Não cabe no disco do PC: precisa de {LinkItem.FormatSize(c.Plan.Size)}, ficam livres {LinkItem.FormatSize(Math.Max(0, pcFree - pcSum - margin))}");
+            else { c.SetSpaceError(null); sum += c.Plan.Size; if (c.OnPc) pcSum += c.Plan.Size; ok++; }
         }
         bad = _cands.Count(c => !c.Checking && (c.Error != null || c.SpaceError != null));
 
@@ -268,7 +302,9 @@ public partial class DownloadsView : UserControl
         SpaceWarn.Text = warn ?? "";
         SpaceWarn.Visibility = warn != null ? Visibility.Visible : Visibility.Collapsed;
         SendButton.IsEnabled = checking == 0 && ok > 0 && free != null;
-        SendLabel.Text = checking > 0 ? $"A verificar {checking}…" : ok <= 1 ? "Descarregar na TV" : $"Descarregar {ok} na TV";
+        int onPc = _cands.Count(c => c.Plan != null && c.SpaceError == null && c.OnPc);
+        string who = onPc == 0 ? "na TV" : onPc == ok ? "no PC" : "";
+        SendLabel.Text = checking > 0 ? $"A verificar {checking}…" : ok <= 1 ? $"Descarregar {who}".Trim() : $"Descarregar {ok} {who}".Trim();
     }
 
     private async void Send_Click(object sender, RoutedEventArgs e)
@@ -279,13 +315,16 @@ public partial class DownloadsView : UserControl
         var choice = FolderPick.SelectedItem as FolderChoice;
         foreach (var c in ready)
         {
-            _dl.Add(c.Plan!, choice?.Id, choice?.Id == null ? null : choice.Name);
+            if (c.OnPc) _pc.Add(c.Plan!, choice?.Id, choice?.Id == null ? null : choice.Name);
+            else _dl.Add(c.Plan!, choice?.Id, choice?.Id == null ? null : choice.Name);
             _cands.Remove(c);
         }
         UpdateCandidates();
         string where = choice?.Id == null ? "" : $" → pasta «{choice.Name}»";
-        _toast(ready.Count == 1 ? $"Enviado para a TV: {ready[0].Plan!.Title}{where}" : $"{ready.Count} downloads enviados para a TV{where}.", 5);
-        if (!_tvAppOpen() && _settings.OpenOnSend) await _openTvApp();
+        int nPc = ready.Count(c => c.OnPc), nTv = ready.Count - nPc;
+        _toast(ready.Count == 1 ? (nPc == 1 ? $"A descarregar no PC: {ready[0].Plan!.Title}{where}" : $"Enviado para a TV: {ready[0].Plan!.Title}{where}")
+            : $"{ready.Count} downloads ({(nTv > 0 ? nTv + " na TV" : "")}{(nTv > 0 && nPc > 0 ? ", " : "")}{(nPc > 0 ? nPc + " no PC" : "")}){where}.", 5);
+        if (nTv > 0 && !_tvAppOpen() && _settings.OpenOnSend) await _openTvApp();
     }
 
     // ================= pasta na TV =================
@@ -315,6 +354,8 @@ public partial class DownloadsView : UserControl
     {
         if (_dl == null) return;
         var jobs = _dl.View();
+        var tvIds = jobs.Select(j => j.Id).ToHashSet();
+        jobs.AddRange(_pc.View().Where(j => !tvIds.Contains(j.Id)));
         // mais recentes primeiro
         jobs = jobs.OrderByDescending(j => j.Added).ToList();
         bool stale = TvStale;
@@ -334,15 +375,18 @@ public partial class DownloadsView : UserControl
         }
         CountText.Text = _rows.Count.ToString();
         EmptyState.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        PauseAllButton.IsEnabled = jobs.Any(j => j.Pending && j.State is not ("paused" or "sending" or "verifying"));
+        PauseAllButton.IsEnabled = jobs.Any(j => j.Pending && j.State is not ("paused" or "sending" or "verifying" or "ready"));
         ResumeAllButton.IsEnabled = jobs.Any(j => j.State == "paused");
         ClearButton.IsEnabled = jobs.Any(j => j.State == "done");
 
         int active = jobs.Count(j => j.State == "active");
         long speed = jobs.Where(j => j.State == "active").Sum(j => j.Speed);
-        TvText.Text = _dl.PendingCommands > 0 && stale ? $"{_dl.PendingCommands} {(_dl.PendingCommands == 1 ? "pedido" : "pedidos")} à espera da app na TV"
+        int pcActive = jobs.Count(j => j.OnPc && j.State == "active");
+        long pcSpeed = jobs.Where(j => j.OnPc && j.State == "active").Sum(j => j.Speed);
+        active -= pcActive; speed -= pcSpeed;
+        TvText.Text = (pcActive > 0 ? $"PC: {pcActive} a descarregar · {DlRow.FormatSpeed(pcSpeed)}   " : "") + (_dl.PendingCommands > 0 && stale ? $"{_dl.PendingCommands} {(_dl.PendingCommands == 1 ? "pedido" : "pedidos")} à espera da app na TV"
                     : stale ? (jobs.Any(j => j.Pending) ? "TV desligada ou app fechada" : "")
-                    : active > 0 ? $"{active} a descarregar · {DlRow.FormatSpeed(speed)}" : "";
+                    : active > 0 ? $"TV: {active} a descarregar · {DlRow.FormatSpeed(speed)}" : "");
         if (_cands.Count > 0) UpdateCandidates();
     }
 
@@ -355,6 +399,11 @@ public partial class DownloadsView : UserControl
     {
         if ((sender as FrameworkElement)?.Tag is not DlRow r) return;
         var j = r.Job;
+        if (j.OnPc)
+        {
+            switch (r.MainAction) { case "pause": _pc.Pause(j.Id); break; case "resume": _pc.Resume(j.Id); break; case "retry": _pc.Retry(j.Id); break; }
+            return;
+        }
         switch (r.MainAction)
         {
             case "pause": _dl.Enqueue("pause", j.Id); break;
@@ -374,13 +423,14 @@ public partial class DownloadsView : UserControl
         var j = r.Job;
         if (j.State == "done") { _dl.Enqueue("delete", j.Id); return; }
         _confirm("Apagar este download?", j.Title,
-            j.State == "sending" ? "Ainda não chegou à TV: deixa de ser enviado."
+            j.OnPc ? $"O download pára e o que já veio para o PC ({LinkItem.FormatSize(j.Got)}) é apagado. Não dá para desfazer."
+            : j.State == "sending" ? "Ainda não chegou à TV: deixa de ser enviado."
                 : $"O download pára na TV e o que já foi descarregado ({LinkItem.FormatSize(j.Got)}) é apagado do disco. Não dá para desfazer.",
-            "Apagar", () => { _dl.Enqueue("delete", j.Id); _toast("Download apagado: " + j.Title, 4); });
+            "Apagar", () => { if (j.OnPc) _pc.Delete(j.Id); else _dl.Enqueue("delete", j.Id); _toast("Download apagado: " + j.Title, 4); });
     }
 
-    private void PauseAll_Click(object sender, RoutedEventArgs e) { _dl.Enqueue("pauseall"); _toast("Todos os downloads em pausa.", 3); }
-    private void ResumeAll_Click(object sender, RoutedEventArgs e) { _dl.Enqueue("resumeall"); _toast("Downloads retomados.", 3); }
+    private void PauseAll_Click(object sender, RoutedEventArgs e) { _dl.Enqueue("pauseall"); _pc.PauseAll(); _toast("Todos os downloads em pausa.", 3); }
+    private void ResumeAll_Click(object sender, RoutedEventArgs e) { _dl.Enqueue("resumeall"); _pc.ResumeAll(); _toast("Downloads retomados.", 3); }
     private void Clear_Click(object sender, RoutedEventArgs e) { _dl.Enqueue("clear"); _toast("Lista limpa — os filmes ficam no disco da TV.", 4); }
 
     private void AutoOpen_Changed(object sender, RoutedEventArgs e)
