@@ -162,7 +162,7 @@
         <!-- ===== Barra de título ===== -->
         <Grid Background="{StaticResource BgBrush}">
             <StackPanel Orientation="Horizontal" Margin="16,0,0,0" VerticalAlignment="Center">
-                <Image Source="Assets/app.ico" Width="22" Height="22" RenderOptions.BitmapScalingMode="HighQuality"/>
+                <Image Source="Assets/app.png" Width="22" Height="22" RenderOptions.BitmapScalingMode="HighQuality"/>
                 <TextBlock Text="mysamsung" Margin="10,0,0,0" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
                 <TextBlock Text="Gestor" Margin="8,0,0,0" FontSize="12.5" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"/>
             </StackPanel>

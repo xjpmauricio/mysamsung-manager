@@ -16,6 +16,7 @@
   <ItemGroup>
     <None Include="tools\ffmpeg.exe" CopyToOutputDirectory="PreserveNewest" />
     <Resource Include="Assets\app.ico" />
+    <Resource Include="Assets\app.png" />
   </ItemGroup>
 
 </Project>

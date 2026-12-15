@@ -23,7 +23,7 @@
                 <!-- cabeçalho como o da TV -->
                 <Grid>
                     <StackPanel Orientation="Horizontal">
-                        <Image Source="Assets/app.ico" Width="44" Height="44" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <Image Source="Assets/app.png" Width="44" Height="44" RenderOptions.BitmapScalingMode="HighQuality"/>
                         <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
                             <TextBlock Text="mysamsung" FontSize="24" FontWeight="Bold"/>
                             <TextBlock x:Name="SubtitleText" Text="Vídeos no armazenamento USB da TV" FontSize="13" Foreground="{StaticResource MutedBrush}"/>

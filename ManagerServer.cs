@@ -98,17 +98,22 @@ public sealed partial class ManagerServer : IDisposable
                 var req = await ReadRequestAsync(s, ct);
                 if (req == null) return;
                 var (method, path, query, headers, reqBody) = req.Value;
+                var tvIp = (client.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "";
                 if (client.Client.RemoteEndPoint is IPEndPoint ep && !IPAddress.IsLoopback(ep.Address))
                     Interlocked.Exchange(ref _lastTvTicks, DateTime.UtcNow.Ticks);
+                _library.Seen(tvIp);
+                // várias TVs com a app aberta: só a que o PC segue (a da drive) recebe ops, "play" e comandos do leitor
+                bool activeTv = _library.IsActive(tvIp);
                 var q = System.Web.HttpUtility.ParseQueryString(query);
 
                 if (method == "OPTIONS") { await SendAsync(s, 204, "text/plain", ""); return; }
 
                 if (method == "GET" && path == "/api/links")
                 {
-                    var play = PlayRequest();
+                    var play = activeTv ? PlayRequest() : null;
                     // + mudanças às pastas pedidas no PC (ops) e a revisão das pastas que o PC conhece
                     var (ops, lib) = _library.ForTv();
+                    if (!activeTv) ops = [];
                     // + imagens dos filmes do disco: bocados que o PC quer ler e imagens prontas ({id: versão})
                     var diskThumbs = _library.View().Items.Where(i => i.Disk && DiskThumbs.Has(i.Id))
                         .ToDictionary(i => i.Id, i => File.GetLastWriteTimeUtc(DiskThumbs.FileFor(i.Id)).Ticks.ToString());
@@ -119,16 +124,16 @@ public sealed partial class ManagerServer : IDisposable
 
                 if (method == "POST" && path == "/api/player")
                 {
-                    var cmds = _remote.Receive(reqBody);
+                    var cmds = activeTv ? _remote.Receive(reqBody) : [];
                     // + o pedido de "play" (outro vídeo escolhido no PC abre logo, sem esperar pela lista)
-                    var body = JsonSerializer.Serialize(new { cmds, play = PlayRequest() });
+                    var body = JsonSerializer.Serialize(new { cmds, play = activeTv ? PlayRequest() : null });
                     await SendAsync(s, 200, "application/json; charset=utf-8", body);
                     return;
                 }
 
                 if (method == "POST" && path == "/api/library")
                 {
-                    _library.Receive(reqBody);
+                    _library.Receive(reqBody, tvIp);
                     _disk.Consider(_library.View().Items);
                     await SendAsync(s, 200, "application/json", "{\"ok\":true}");
                     return;

@@ -73,6 +73,23 @@ public sealed class TvLibrary
     /// <summary>Quando a TV mandou o estado pela última vez.</summary>
     public DateTime ReceivedUtc { get; private set; }
 
+    // ---------- várias TVs com a app aberta ----------
+    // O PC segue uma só TV (a "ativa"): a que tem a pen/disco ligado. As outras (ex.: a drive passou para outra TV e a
+    // app ficou aberta na antiga) não mudam o que o PC mostra nem recebem as ops — senão o estado saltava entre as duas.
+    private string? _activeIp;
+    private bool _activeHasDrive;
+    private DateTime _activeSeenUtc;
+    private static readonly TimeSpan ActiveTimeout = TimeSpan.FromSeconds(20);
+
+    /// <summary>Uma TV fez um pedido (qualquer um): mantém a ativa como "viva".</summary>
+    public void Seen(string ip) { lock (_gate) if (ip == _activeIp) _activeSeenUtc = DateTime.UtcNow; }
+
+    /// <summary>Esta TV é a que o PC segue? (sem nenhuma ativa, ou a ativa calada há 20 s: qualquer uma serve)</summary>
+    public bool IsActive(string ip)
+    {
+        lock (_gate) return _activeIp == null || ip == _activeIp || DateTime.UtcNow - _activeSeenUtc > ActiveTimeout;
+    }
+
     public void Load()
     {
         try
@@ -108,12 +125,21 @@ public sealed class TvLibrary
     // ---------- servidor ----------
 
     /// <summary>A TV mandou o estado. As ops que ela já aplicou saem da fila.</summary>
-    public void Receive(string body)
+    public void Receive(string body, string ip)
     {
         TvState? st;
         try { st = JsonSerializer.Deserialize<TvState>(body, Json); }
         catch (Exception ex) { Log.Write("tvlibrary: estado inválido: " + ex.Message); return; }
         if (st == null) return;
+        lock (_gate)
+        {
+            bool stale = DateTime.UtcNow - _activeSeenUtc > ActiveTimeout;
+            // outra TV passa a ser a seguida se a atual deixou de responder, ou se esta tem a drive e a atual não
+            bool take = _activeIp == null || ip == _activeIp || stale || (st.Drive != null && !_activeHasDrive);
+            if (!take) return;
+            if (ip != _activeIp) Log.Write($"TV seguida: {ip}" + (st.Drive != null ? " (com a drive)" : " (sem drive)"));
+            _activeIp = ip; _activeHasDrive = st.Drive != null; _activeSeenUtc = DateTime.UtcNow;
+        }
         st = st with { Folders = st.Folders ?? [], FolderOf = st.FolderOf ?? [], Items = st.Items ?? [], Playlists = st.Playlists ?? [] };
         DiskThumbs.Rename(st.DiskIdMap);
         st = st with { DiskIdMap = null }; // não precisa de ficar guardado
