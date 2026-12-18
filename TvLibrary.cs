@@ -31,7 +31,9 @@ public sealed record TvState(
     int Rev, long OpSeq, string? Drive,
     List<TvFolder> Folders, Dictionary<string, string> FolderOf, List<TvItem> Items, TvNow? Now, List<TvPlaylist>? Playlists = null,
     /// <summary>Ids antigos dos filmes do disco → novos (a TV deixou de pôr o nome do disco no id).</summary>
-    Dictionary<string, string>? DiskIdMap = null);
+    Dictionary<string, string>? DiskIdMap = null,
+    /// <summary>Vídeos do PC que a TV já passou para a pasta Movies: id do link → id do filme do disco.</summary>
+    Dictionary<string, string>? Moved = null);
 
 /// <summary>
 /// Mudança pedida no PC; a TV aplica-a (uma só vez, pelo número) na próxima consulta (~3 s) e devolve o estado novo.
@@ -189,7 +191,8 @@ public sealed class TvLibrary
     public int PendingCount { get { lock (_gate) return _ops.Count(o => !o.IsPlayer); } }
 
     /// <summary>O que o PC mostra: o estado da TV com as ops por aplicar já feitas.</summary>
-    public sealed record LibView(List<TvFolder> Folders, Dictionary<string, string> FolderOf, List<TvItem> Items, List<TvPlaylist> Playlists);
+    public sealed record LibView(List<TvFolder> Folders, Dictionary<string, string> FolderOf, List<TvItem> Items, List<TvPlaylist> Playlists,
+                                 Dictionary<string, string>? Moved = null);
 
     /// <summary>
     /// O que o PC mostra: o estado da TV com as ops ainda por aplicar já feitas (como a TV as vai fazer),
@@ -233,7 +236,7 @@ public sealed class TvLibrary
                 }
                 Prune(folders, of, pls);
             }
-            return new LibView(folders, of, items, pls);
+            return new LibView(folders, of, items, pls, _state?.Moved);
         }
     }
 
@@ -253,6 +256,9 @@ public sealed class TvLibrary
     }
 
     public TvFolder? Folder(string id) => View().Folders.FirstOrDefault(f => f.Id == id);
+
+    /// <summary>O vídeo do PC já está na pasta Movies da TV (passou a ser um filme do disco)?</summary>
+    public bool IsMoved(string linkId) { lock (_gate) return _state?.Moved?.ContainsKey(linkId) == true; }
     public TvPlaylist? Playlist(string id) => View().Playlists.FirstOrDefault(p => p.Id == id);
 
     public static string NewFolderId() =>

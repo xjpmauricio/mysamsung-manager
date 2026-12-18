@@ -597,6 +597,7 @@ public partial class MainWindow : Window
         ConfirmTitle.Text = item.Title;
         ConfirmDetail.Text = item.Link.Status switch
         {
+            LinkStatus.OnTv when _library.IsMoved(item.Link.Id) => "Sai só da lista do PC: na TV é um filme da pasta Movies e fica lá (apaga-se no cartão dele, no separador TV).",
             LinkStatus.OnTv => $"Também é apagado do USB da TV ({item.Size}).",
             LinkStatus.Preparing => "A preparação no PC é cancelada.",
             LinkStatus.Ready => "O envio para a TV é cancelado.",

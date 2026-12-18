@@ -52,17 +52,21 @@ public partial class TvView : UserControl
         var links = _store.All.ToDictionary(l => l.Id);
         var list = new List<Item>();
         var seen = new HashSet<string>();
+        // filme do disco que veio do PC (passou para a pasta Movies): a imagem e a duração do link servem até haver as do disco
+        var fromLink = (_view.Moved ?? []).GroupBy(x => x.Value).ToDictionary(g => g.Key, g => g.First().Key);
         foreach (var t in _view.Items)
         {
-            links.TryGetValue(t.Id, out var l);
+            links.TryGetValue(fromLink.TryGetValue(t.Id, out var lid) ? lid : t.Id, out var l);
             list.Add(new Item(t.Id, t.Title, t.Source, t.Size, t.Dur > 0 ? t.Dur : (int)(l?.DurationSec ?? 0), t.State, t.Cls, t.Ok, t.Disk,
                                // filme do disco: a imagem que o PC fez (DiskThumbs)
-                               t.Disk ? (DiskThumbs.Has(t.Id) ? DiskThumbs.FileFor(t.Id) : null) : l?.Thumbnail, t.File, t.Subs,
+                               t.Disk ? (DiskThumbs.Has(t.Id) ? DiskThumbs.FileFor(t.Id) : l?.Thumbnail) : l?.Thumbnail, t.File, t.Subs,
                                t.SubLangs ?? l?.Subs?.Select(s => s.Lang ?? "").ToList(), t.EmbSubs));
             seen.Add(t.Id);
         }
-        // a TV ainda não os conhece (app fechada): como o PC os vê
-        foreach (var l in _store.All.Where(l => !seen.Contains(l.Id)).Reverse())
+        // a TV ainda não os conhece (app fechada): como o PC os vê. Os que a TV já passou para a pasta Movies aparecem
+        // só como o filme do disco (sem o cartão do link repetido)
+        var moved = _view.Moved ?? [];
+        foreach (var l in _store.All.Where(l => !seen.Contains(l.Id) && !moved.ContainsKey(l.Id)).Reverse())
         {
             var li = new LinkItem(l);
             list.Insert(0, new Item(l.Id, l.Title, l.Source, l.SizeBytes, (int)l.DurationSec, li.StatusText,
@@ -327,6 +331,13 @@ public partial class TvView : UserControl
                 ToolTip = "Tem legendas" + (v.Subs is { Count: > 0 } s ? ": " + string.Join(", ", s) : ""),
                 Child = new TextBlock { Text = cc, FontSize = 10.5, FontWeight = FontWeights.Bold, Foreground = Hex("#7FE0FF") },
             });
+        if (v.Dur > 0)
+            th.Children.Add(new Border
+            {
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(8), Padding = new Thickness(7, 1, 7, 2),
+                CornerRadius = new CornerRadius(6), Background = Hex("#D10B0D12"),
+                Child = new TextBlock { Text = FmtClock(v.Dur), FontSize = 11, FontWeight = FontWeights.SemiBold },
+            });
         if (v.Ok)
             th.Children.Add(new Border
             {
@@ -347,20 +358,26 @@ public partial class TvView : UserControl
             acts.Add(Chip("", "Copiar o nome do ficheiro (para procurar legendas)", () => CopyFileName(v)));
         if (v.Disk)
         {
-            // já tem .srt ao lado: o ícone fica num verde discreto; com legendas embutidas não se enviam .srt
-            bool has = v.Subs is { Count: > 0 };
-            if (v.EmbSubs is { Count: > 0 })
-                acts.Add(Chip("\uE7F0", "Tem legendas embutidas no ficheiro (" + EmbText(v) + ")\nNão é preciso enviar .srt", () =>
-                    Toast("«" + v.Title + "» já tem legendas embutidas (" + EmbText(v) + "): não é possível enviar .srt para este filme.", 6),
-                    Hex("#22C55E"), tint: Hex("#22C55E")));
-            else acts.Add(Chip("", has ? "Tem legendas: " + string.Join(", ", v.Subs!) + "\nClicar: enviar outras (.srt) do PC" : "Enviar legendas (.srt) do PC",
-                          () => OpenSubs(v), tint: has ? Hex("#22C55E") : null));
+            // já tem legendas (.srt ao lado ou embutidas): o ícone fica num verde discreto; envia-se sempre outro .srt
+            bool srt = v.Subs is { Count: > 0 }, emb = v.EmbSubs is { Count: > 0 };
+            var tip = new List<string>();
+            if (emb) tip.Add("Legendas embutidas no ficheiro: " + EmbText(v));
+            if (srt) tip.Add("Legendas .srt: " + string.Join(", ", v.Subs!));
+            tip.Add(srt || emb ? "Clicar: enviar outras (.srt) do PC" : "Enviar legendas (.srt) do PC");
+            acts.Add(Chip("\uE7F0", string.Join("\n", tip), () => OpenSubs(v), tint: srt || emb ? Hex("#22C55E") : null));
         }
         if (_openFolder != null) acts.Add(Chip("", "Remover da pasta (volta para o início)", () => RemoveFromFolder(v), Hex("#FACC15")));
         acts.Add(Chip("", "Apagar", () => AskDeleteVideo(v), Hex("#EF4444")));
         body.Children.Add(Info(v.Title, v.Source, v.State, stateBrush, "", [.. acts]));
         card.MouseLeftButtonUp += (_, _) => _ = PlayOnTv(v);
         return card;
+    }
+
+    /// <summary>Duração no canto da imagem: "1:48:53", "11:45".</summary>
+    private static string FmtClock(int secs)
+    {
+        var t = TimeSpan.FromSeconds(secs);
+        return t.TotalHours >= 1 ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}" : $"{t.Minutes}:{t.Seconds:00}";
     }
 
     private static string EmbText(Item v)
@@ -919,7 +936,6 @@ public partial class TvView : UserControl
 
     private void OpenSubs(Item v)
     {
-        if (v.EmbSubs is { Count: > 0 }) return; // legendas embutidas: não se enviam .srt
         _subsFor = v; _subsToken = null; _subsPrep = null;
         SubsMovie.Text = v.File ?? v.Title;
         SubsPath.Text = "";
